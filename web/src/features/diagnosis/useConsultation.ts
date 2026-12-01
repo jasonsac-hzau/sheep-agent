@@ -103,6 +103,17 @@ export function useConsultation() {
   const canSave = computed(() => hasSession.value && (stage.value ?? 0) >= 1)
   const lowConfidence = computed(() => topList.value[0]?.grade === 'low')
 
+  const SESSION_KEY = 'diag_session_id'
+
+  function persistSession() {
+    try {
+      if (sessionId.value) sessionStorage.setItem(SESSION_KEY, String(sessionId.value))
+      else sessionStorage.removeItem(SESSION_KEY)
+    } catch {
+      /* 隐私模式忽略 */
+    }
+  }
+
   let abortCurrent: (() => void) | null = null
 
   function resetStreamState() {
@@ -123,6 +134,48 @@ export function useConsultation() {
     mode.value = (data.run_mode as RunMode) || 'C'
     sheepId.value = String(data.slots?.sheep_id || data.sheep_id || '')
     reporter.value = setup.reporter_name || getDisplayName()
+    persistSession()
+  }
+
+  /** 刷新后从后端恢复会话与对话历史；无记录或已删除返回 false */
+  async function restore(): Promise<boolean> {
+    let id = 0
+    try {
+      id = Number(sessionStorage.getItem(SESSION_KEY) || 0)
+    } catch {
+      return false
+    }
+    if (!id) return false
+    try {
+      const data = await consultApi.detail(id)
+      const s = data.session
+      sessionId.value = s.id
+      sessionNo.value = s.session_no
+      mode.value = (s.run_mode as RunMode) || 'C'
+      sheepId.value = s.sheep_id || ''
+      reporter.value = s.created_by_name || ''
+      setup.sheep_id = sheepId.value
+      setup.reporter_name = reporter.value
+      setup.run_mode = mode.value
+      messages.value = (data.turns || []).flatMap((t) => {
+        const time = (t.created_at || '').slice(11, 16)
+        return [
+          { role: 'user' as const, text: t.user_text, time },
+          { role: 'ai' as const, text: t.ai_text, time },
+        ]
+      })
+      const last = (data.turns || [])[(data.turns || []).length - 1]
+      impression.value = (last?.impression as Impression) ?? null
+      sections.value = last?.sections ?? {}
+      return true
+    } catch {
+      try {
+        sessionStorage.removeItem(SESSION_KEY)
+      } catch {
+        /* ignore */
+      }
+      return false
+    }
   }
 
   async function ensureSession(): Promise<number | null> {
@@ -247,6 +300,7 @@ export function useConsultation() {
     reporter.value = ''
     sending.value = false
     Object.assign(setup, emptySetup())
+    persistSession()
     emptyState()
   }
 
@@ -356,6 +410,7 @@ export function useConsultation() {
     send,
     reset,
     rebuild,
+    restore,
     saveRecord,
   }
 }

@@ -8,6 +8,11 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from ..config import settings
+from ..core.enums import Role
+from ..core.errors import Forbidden
+from ..core.logging import log_event
+from ..infra.storage import delete_upload
+from ..repositories import catalog_repo
 from ..runtime import get_kb
 
 STARTED_AT = time.time()
@@ -50,3 +55,14 @@ def skills() -> dict:
     items = [{"id": i, "name": n, "title": n, "description": d, "category": c}
              for i, n, d, c in SKILLS]
     return {"count": len(items), "items": items}
+
+
+def clear_test_data(db: Session, user) -> dict:
+    """清空会话/轮次/病历/处置/评价；仅管理员可用。"""
+    if user.role != Role.ADMIN:
+        raise Forbidden("仅管理员可清理测试数据")
+    counts, media = catalog_repo.clear_business_data(db)
+    for path in media:
+        delete_upload(path)
+    log_event("test_data_cleared", user_id=user.id, **counts)
+    return {"ok": True, "deleted": counts, "files": len(media)}

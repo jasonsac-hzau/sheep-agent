@@ -58,6 +58,25 @@
       </n-spin>
     </div>
 
+    <!-- 测试数据清理（仅管理员） -->
+    <div class="card">
+      <header class="card-head">
+        <div>
+          <h2 class="card-title">测试数据清理</h2>
+          <p class="card-sub">
+            清空会话、轮次、病历、处置与评价；用户、处方库与图谱不受影响
+          </p>
+        </div>
+        <n-button type="error" secondary :loading="clearing" :disabled="!isAdmin" @click="onClear">
+          清理测试数据
+        </n-button>
+      </header>
+      <p class="card-sub">
+        {{ isAdmin ? '仅用于演示前清库，操作不可撤销。' : '仅管理员可执行；当前账号无权限。' }}
+      </p>
+      <p v-if="lastClear" class="card-sub">上次清理：{{ lastClear }}</p>
+    </div>
+
     <n-alert type="info" :bordered="false" class="tip">
       疾病画像、症状权重等完整知识内容在仓库 <code>data/profiles/</code> 与 <code>data/kg/</code> 下维护；
       后端目前只暴露技能清单与图谱健康状态，未提供疾病条目的增删改接口。
@@ -67,8 +86,9 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useDialog, useMessage } from 'naive-ui'
 import { SearchOutline } from '@vicons/ionicons5'
-import { request } from '@/lib/api/client'
+import { getRole, request } from '@/lib/api/client'
 
 interface SkillRow {
   id: string
@@ -93,6 +113,12 @@ const loading = ref(false)
 const skills = ref<SkillRow[]>([])
 const keyword = ref('')
 const health = ref<HealthPayload | null>(null)
+
+const dialog = useDialog()
+const message = useMessage()
+const isAdmin = computed(() => getRole() === 'admin')
+const clearing = ref(false)
+const lastClear = ref('')
 
 const filtered = computed(() => {
   const k = keyword.value.trim().toLowerCase()
@@ -127,6 +153,32 @@ async function loadSkills() {
   } finally {
     loading.value = false
   }
+}
+
+function onClear() {
+  dialog.warning({
+    title: '清理测试数据',
+    content: '将删除全部会话、轮次、病历、处置与评价，且不可恢复。确认继续？',
+    positiveText: '确认清理',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      clearing.value = true
+      try {
+        const res = await request<{ deleted?: Record<string, number> }>(
+          '/v1/system/reset-test-data',
+          { method: 'POST', body: { confirm: true } },
+        )
+        const total = Object.values(res.deleted || {}).reduce((a, b) => a + b, 0)
+        lastClear.value = `${new Date().toLocaleString()}，删除 ${total} 条`
+        message.success(`已清理 ${total} 条记录`)
+        loadHealth()
+      } catch (e: any) {
+        message.error(e?.message || '清理失败')
+      } finally {
+        clearing.value = false
+      }
+    },
+  })
 }
 
 onMounted(() => {

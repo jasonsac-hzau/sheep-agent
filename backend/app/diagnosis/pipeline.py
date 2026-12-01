@@ -107,18 +107,24 @@ def _decide(kb: KB, pool: list[str], hits: set[str], ranked: list[dict],
 
     if not ranked:
         stage = 0
-    elif enough or turn >= budget:
+    elif enough:
         stage = 2
     else:
-        stage = 1
-        cand = [q for q in discriminate.build(kb, pool, hits, ranked)
-                if q["node_id"] not in state["asked"]]
-        if cand:
-            question = cand[0]
-            state["asked"].append(question["node_id"])
-            state["last_question"] = question
+        # 低于阈值时不硬给"结论级"：压到候选级，并允许比预算多问一轮
+        low = ranked[0]["score"] < THRESHOLD
+        can_ask = turn < budget or (low and turn < budget + 1)
+        if can_ask:
+            stage = 1
+            cand = [q for q in discriminate.build(kb, pool, hits, ranked)
+                    if q["node_id"] not in state["asked"]]
+            if cand:
+                question = cand[0]
+                state["asked"].append(question["node_id"])
+                state["last_question"] = question
+            elif not low:
+                stage = 2
         else:
-            stage = 2
+            stage = 2 if not low else 1
 
     add("decide", "阈值判定：分差/覆盖率/轮次",
         f"stage={stage}，轮次 {turn}/{budget}，复杂度 {cx}", source="rule")

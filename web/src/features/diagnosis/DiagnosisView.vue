@@ -86,7 +86,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useMessage, useDialog } from 'naive-ui'
 import { AddOutline, RefreshOutline, SaveOutline, WarningOutline } from '@vicons/ionicons5'
 import ChatStream from './components/ChatStream.vue'
@@ -119,6 +119,7 @@ const {
   sending,
   active,
   canSave,
+  restore,
   send,
   rebuild,
   saveRecord,
@@ -159,6 +160,11 @@ async function onSave() {
     message.error(e?.message || '保存失败')
   }
 }
+
+onMounted(() => {
+  // 刷新后恢复上次会话；失败则保持新会话
+  restore()
+})
 </script>
 
 <style scoped>

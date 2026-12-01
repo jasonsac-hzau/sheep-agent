@@ -89,6 +89,8 @@ export interface SessionTurn {
   user_text: string
   ai_text: string
   created_at: string
+  sections?: Record<string, string>
+  impression?: Impression | null
 }
 
 export interface SessionDetail {

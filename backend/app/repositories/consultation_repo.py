@@ -2,7 +2,7 @@
 """会话与轮次的数据访问。"""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
@@ -59,4 +59,4 @@ def add_turn(db: Session, turn: Turn) -> Turn:
 
 def mark_ended(db: Session, session: Consultation) -> None:
     session.status = "ended"
-    session.ended_at = datetime.now()
+    session.ended_at = datetime.now(UTC).replace(tzinfo=None)

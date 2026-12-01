@@ -2,7 +2,7 @@
 """病历、处置、处方、反馈的数据访问。"""
 from __future__ import annotations
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
 from ..models import Feedback, Prescription, Record, Treatment
@@ -142,3 +142,27 @@ def trace_counters(db: Session) -> dict:
 def record_by_idempotency(db: Session, user_id: int, key: str) -> Record | None:
     return db.scalar(select(Record).where(Record.created_by == user_id,
                                           Record.idempotency_key == key))
+
+
+# ---------------- 测试数据清理 ----------------
+def clear_business_data(db: Session) -> tuple[dict[str, int], list[str]]:
+    """清空业务数据（保留用户、处方库、图谱）。返回删除计数与待删附件路径。"""
+    import json
+
+    from ..models import Consultation, Feedback, Record, Treatment, Turn
+
+    media_paths: list[str] = []
+    for r in db.scalars(select(Record)).all():
+        try:
+            for m in json.loads(r.media_json or "[]"):
+                if m.get("filePath"):
+                    media_paths.append(m["filePath"])
+        except Exception:
+            continue
+
+    counts: dict[str, int] = {}
+    for model in (Feedback, Treatment, Turn, Record, Consultation):
+        result = db.execute(delete(model))
+        counts[model.__tablename__] = int(result.rowcount or 0)
+    db.commit()
+    return counts, media_paths

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC
 from typing import Any
 
 from .models import Consultation, Prescription, Record, Treatment, Turn
@@ -24,7 +25,12 @@ def dumps(value: Any) -> str:
 
 
 def fmt_time(dt) -> str:
-    return dt.strftime("%Y-%m-%d %H:%M:%S") if dt else ""
+    """数据库存 UTC（SQLite CURRENT_TIMESTAMP），输出统一转本地时区。"""
+    if not dt:
+        return ""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone().strftime("%Y-%m-%d %H:%M:%S")
 
 
 def session_summary(c: Consultation) -> dict[str, Any]:
