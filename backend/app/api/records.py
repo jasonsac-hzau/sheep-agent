@@ -2,7 +2,7 @@
 """病历路由：multipart 解析后交给用例。"""
 from __future__ import annotations
 
-from fastapi import APIRouter, File, Form, Query, UploadFile
+from fastapi import APIRouter, File, Form, Header, Query, UploadFile
 
 from ..core.guards import CurrentUser, DbSession, ExpertUser
 from ..services import record_service
@@ -19,6 +19,7 @@ async def save_full_record(
     symptoms: str = Form("[]"), sessionId: str = Form("0"),
     agentMode: str = Form("C"), confidence: str = Form(""),
     files: list[UploadFile] | None = File(None),
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
 ):
     return await record_service.save(
         db, user, diagnosis_no=diagnosisId, sheep_id=sheepId, reporter=reporter,
@@ -26,6 +27,7 @@ async def save_full_record(
         treatment=aiSummaryTreatment, prevention=aiSummaryPrevention,
         symptoms=symptoms, session_id=int(sessionId or 0),
         agent_mode=agentMode, confidence=confidence, files=files or [],
+        idempotency_key=idempotency_key,
     )
 
 

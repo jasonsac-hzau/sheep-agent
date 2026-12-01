@@ -32,7 +32,7 @@ def read_csv(path: str) -> list[dict[str, str]]:
 
 def disease_id(group: str, disease: str) -> str:
     """稳定 ID：图谱只有病名，前端需要可复用的字符串 key。"""
-    h = hashlib.sha1(f"{group}|{disease}".encode("utf-8")).hexdigest()[:10]
+    h = hashlib.sha1(f"{group}|{disease}".encode()).hexdigest()[:10]
     return f"D{h}"
 
 
@@ -268,9 +268,7 @@ class KB:
             if idx >= 0 and len(prefix) - (idx + len(cue)) <= 4:
                 # "没有精神"：否定词后紧跟的是精神状态，整体语义为正
                 tail = text[start:start + 2]
-                if cue in ("没有", "没") and tail.startswith("精神"):
-                    return False
-                return True
+                return not (cue in ("没有", "没") and tail.startswith("精神"))
         suffix = text[end:end + 4]
         return any(s in suffix for s in NEG_SUFFIX)
 

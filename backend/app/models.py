@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text, func
+from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
@@ -55,6 +55,10 @@ class Turn(Base):
 
 class Record(Base):
     __tablename__ = "records"
+    __table_args__ = (
+        # 同一用户 + 同一幂等键只能落一条；key 为空时不受约束（SQLite/MySQL 允许多个 NULL）
+        Index("uq_records_idem", "created_by", "idempotency_key", unique=True),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     diagnosis_no: Mapped[str] = mapped_column(String(32), index=True)
@@ -70,6 +74,9 @@ class Record(Base):
     status: Mapped[str] = mapped_column(String(16), default="pending")
     agent_mode: Mapped[str] = mapped_column(String(8), default="C")
     confidence: Mapped[str] = mapped_column(String(8), default="")
+    # 幂等提交：客户端一次保存操作对应一个 key，重试复用同 key
+    idempotency_key: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    request_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 

@@ -84,11 +84,15 @@ export interface RequestOptions {
   /** multipart：直接给 FormData，不设 Content-Type（浏览器补 boundary） */
   form?: FormData
   signal?: AbortSignal
+  /** 额外请求头，例如幂等键 Idempotency-Key */
+  headers?: Record<string, string>
 }
 
 export async function request<T = unknown>(path: string, opts: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, form, signal } = opts
-  const init: RequestInit = { method, headers: authHeaders(!form), signal }
+  const { method = 'GET', body, form, signal, headers } = opts
+  const merged = authHeaders(!form)
+  if (headers) Object.assign(merged, headers)
+  const init: RequestInit = { method, headers: merged, signal }
   if (form) init.body = form
   else if (body !== undefined) init.body = JSON.stringify(body)
 

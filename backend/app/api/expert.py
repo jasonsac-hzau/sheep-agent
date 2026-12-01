@@ -2,7 +2,7 @@
 """专家台路由：全部薄封装。"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter
 
 from ..core.guards import DbSession, ExpertUser
 from ..schemas import TreatmentIn, TreatmentUpdateIn

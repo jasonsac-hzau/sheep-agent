@@ -6,7 +6,19 @@ exclude = ["migrations", ".venv"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
-ignore = ["E501"]        # 行宽交给 formatter，逻辑行由评审控制
+# E501 行宽交给评审；UP009/UP046 与本项目风格/Pydantic 泛型不兼容
+ignore = ["E501", "UP009", "UP046"]
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI 的依赖注入就是"在默认值里调用"，不能按 B008 处理
+extend-immutable-calls = [
+  "fastapi.Depends",
+  "fastapi.Query",
+  "fastapi.Header",
+  "fastapi.File",
+  "fastapi.Form",
+  "fastapi.Body",
+]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S101"]

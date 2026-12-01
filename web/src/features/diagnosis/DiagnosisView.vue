@@ -153,8 +153,8 @@ async function onRebuild() {
 
 async function onSave() {
   try {
-    await saveRecord()
-    message.success('病历已保存')
+    const res: any = await saveRecord()
+    message.success(res?.idempotent ? '该病历已保存过，未重复创建' : '病历已保存')
   } catch (e: any) {
     message.error(e?.message || '保存失败')
   }

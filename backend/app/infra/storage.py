@@ -30,3 +30,16 @@ async def save_upload(file: UploadFile) -> dict[str, str]:
     (UPLOAD_DIR / name).write_bytes(raw)
     return {"filePath": f"/uploads/{name}", "fileType": ext.lstrip("."),
             "originalName": os.path.basename(file.filename)}
+
+
+def delete_upload(file_path: str) -> None:
+    """按 /uploads/xxx 的路径删除文件；失败静默（清理是尽力而为）。"""
+    if not file_path:
+        return
+    name = os.path.basename(file_path)
+    target = UPLOAD_DIR / name
+    try:
+        if target.is_file():
+            target.unlink()
+    except OSError:
+        pass

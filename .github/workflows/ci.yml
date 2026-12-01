@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: 后端（lint + 守卫 + 回归 + 迁移）
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+
+      - name: 安装依赖
+        run: pip install -r requirements-dev.txt
+
+      - name: 代码风格（ruff）
+        run: ruff check app tests scripts
+
+      - name: 分层与行数守卫
+        run: python scripts/check_rules.py
+
+      - name: 引擎回归（对齐 + 计分 + 且或性质）
+        run: python tests/test_parity.py
+
+      - name: 迁移可在空库执行
+        env:
+          DB_URL: sqlite:///./data/ci.db
+        run: |
+          alembic upgrade head
+          python - <<'PY'
+          import sqlite3
+          tables = sorted(r[0] for r in sqlite3.connect("data/ci.db")
+                          .execute("select name from sqlite_master where type='table'"))
+          expected = {"users", "consultations", "turns", "records", "treatments",
+                      "prescriptions", "feedbacks", "alembic_version"}
+          missing = expected - set(tables)
+          assert not missing, f"迁移缺少表: {missing}"
+          print("迁移建表:", tables)
+          PY
+
+  frontend:
+    name: 前端（依赖锁定 + 构建）
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: 安装依赖（严格按 lockfile）
+        run: npm ci
+
+      - name: 生产构建
+        run: npm run build

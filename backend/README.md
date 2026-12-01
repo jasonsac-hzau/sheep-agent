@@ -33,7 +33,7 @@ cd backend
 | `app/diagnosis/discriminate.py` | 信息增益选追问 |
 | `app/diagnosis/output.py` | 八段式（红旗 + 七段）与话术模板 |
 | `app/llm/client.py` | OpenAI 兼容语言层，失败自动降级 |
-| `migrations/` | Alembic 迁移，基线 `90247c6dbf2b` |
+| `migrations/` | Alembic 迁移，最新 `a38eeb07f5c0`（基线 `90247c6dbf2b`） |
 | `scripts/check_rules.py` | 代码守卫：分层、行数、裸异常、硬编码 |
 | `tests/test_parity.py` | 引擎回归：对齐 + 5,463 个(组,病)计分比对 + 性质断言 |
 
@@ -48,11 +48,24 @@ check.bat
 等价于：
 
 ```bat
+.venv\Scripts\ruff.exe check app tests scripts
 .venv\Scripts\python.exe scripts\check_rules.py
 .venv\Scripts\python.exe tests\test_parity.py
 ```
 
-当前结果：代码守卫 0 违规；引擎对齐 9/9 一致，5,463 个(组,病)计分与参考实现逐项一致，4,850 项性质断言通过。
+CI（`.github/workflows/ci.yml`）在每次 push / PR 时自动执行同一组检查，外加空库迁移与前端构建。
+
+当前结果：ruff 0 问题；代码守卫 0 违规；引擎对齐 9/9 一致，5,463 个(组,病)计分与参考实现逐项一致，4,850 项性质断言通过。
+
+## 幂等提交
+
+`POST /v1/save_full_record/` 支持 `Idempotency-Key` 请求头：
+
+- 同一用户 + 同一 key 重复提交 → 返回原记录（`idempotent: true`），不新建；
+- 同一 key 但内容不同 → `409 conflict`；
+- 不带 key → 保持旧行为。
+
+唯一索引 `(created_by, idempotency_key)` 兜底，多实例并发也只落一条。
 
 ## 数据库变更
 

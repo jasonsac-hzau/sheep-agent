@@ -92,9 +92,7 @@ def _enough(ranked: list[dict[str, Any]], hits: set[str], pool: list[str]) -> bo
         return True
     if top.get("cover", 0) >= FAST_COVER:
         return True
-    if len(hits) >= 5 and margin >= 5:
-        return True
-    return False
+    return len(hits) >= 5 and margin >= 5
 
 
 def _decide(kb: KB, pool: list[str], hits: set[str], ranked: list[dict],

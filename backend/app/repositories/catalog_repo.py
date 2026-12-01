@@ -136,3 +136,9 @@ def trace_counters(db: Session) -> dict:
             continue
     return {"sessions": sessions, "turns": turns, "stages": stages,
             "redflags": redflags, "top": [(d, n) for d, n in top]}
+
+
+# ---------------- 幂等 ----------------
+def record_by_idempotency(db: Session, user_id: int, key: str) -> Record | None:
+    return db.scalar(select(Record).where(Record.created_by == user_id,
+                                          Record.idempotency_key == key))

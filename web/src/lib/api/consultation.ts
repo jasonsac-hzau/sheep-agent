@@ -129,9 +129,17 @@ export const consultApi = {
   trace: (id: number) => request<{ steps?: unknown[] }>(`/v1/consultations/${id}/trace`),
 }
 
-/** 病历保存（multipart，兼容老字段名） */
+/** 病历保存（multipart，兼容老字段名；idempotencyKey 防重复提交） */
 export const recordApi = {
-  save: (form: FormData) => request<{ ok?: boolean }>('/v1/save_full_record/', { method: 'POST', form }),
+  save: (form: FormData, idempotencyKey?: string) =>
+    request<{ ok?: boolean; id?: number; diagnosisNo?: string; idempotent?: boolean }>(
+      '/v1/save_full_record/',
+      {
+        method: 'POST',
+        form,
+        headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
+      },
+    ),
   search: (keyword: string) =>
     request<{ items?: unknown[] }>(`/v1/expert/search?keyword=${encodeURIComponent(keyword || '')}`),
   detail: (id: number | string) => request<Record<string, unknown>>(`/v1/expert/detail/${id}`),

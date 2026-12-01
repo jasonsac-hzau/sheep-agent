@@ -236,6 +236,7 @@ export function useConsultation() {
   }
 
   function reset() {
+    if (sessionId.value) writeKey(sessionId.value, '')
     abortCurrent?.()
     abortCurrent = null
     sessionId.value = null
@@ -258,9 +259,40 @@ export function useConsultation() {
     reset()
   }
 
-  /** 保存病历：候选级即可，低把握写进备注 */
+  const KEY_PREFIX = 'save_idem_'
+
+  function newIdemKey(): string {
+    const c = globalThis.crypto as Crypto | undefined
+    return c?.randomUUID ? c.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`
+  }
+
+  function readKey(sid: number): string {
+    try {
+      return sessionStorage.getItem(KEY_PREFIX + sid) || ''
+    } catch {
+      return ''
+    }
+  }
+
+  function writeKey(sid: number, key: string): void {
+    try {
+      if (key) sessionStorage.setItem(KEY_PREFIX + sid, key)
+      else sessionStorage.removeItem(KEY_PREFIX + sid)
+    } catch {
+      /* 隐私模式不可用，退化为仅内存去重 */
+    }
+  }
+
+  /** 保存病历：候选级即可；同一保存动作复用幂等键，防止重复落库 */
   async function saveRecord() {
     if (!sessionId.value || !canSave.value) return { ok: false }
+    const sid = sessionId.value
+    // 同步取号：双击时两次调用会拿到同一个 key
+    let key = readKey(sid)
+    if (!key) {
+      key = newIdemKey()
+      writeKey(sid, key)
+    }
     const form = new FormData()
     form.append('diagnosisId', `DX${Date.now()}`)
     form.append('sheepId', sheepId.value || setup.sheep_id || '未编号')
@@ -280,11 +312,18 @@ export function useConsultation() {
       sections.value.risk ? `风险与预防：\n${sections.value.risk}` : '',
     )
     form.append('symptoms', JSON.stringify(impression.value?.confirmed_evidence || []))
-    form.append('sessionId', String(sessionId.value))
+    form.append('sessionId', String(sid))
     form.append('agentMode', mode.value)
     form.append('confidence', topList.value[0]?.grade || '')
-    await recordApi.save(form)
-    return { ok: true }
+    try {
+      const res = await recordApi.save(form, key)
+      writeKey(sid, '')
+      return res
+    } catch (e: any) {
+      // 409 = 同一 key 已用于不同内容；清掉，下一次点击用新 key 重新保存
+      if (e?.status === 409) writeKey(sid, '')
+      throw e
+    }
   }
 
   emptyState()
