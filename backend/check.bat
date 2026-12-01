@@ -1,13 +1,16 @@
 @echo off
 chcp 65001 >nul
 cd /d %~dp0
-echo [1/3] 代码守卫（分层/行数/异常/密钥）
+echo [1/4] 代码守卫（分层/行数/异常/密钥）
 ".venv\Scripts\python.exe" scripts\check_rules.py || goto :fail
 echo.
-echo [2/3] 引擎回归（对齐 + 计分 + 且或性质）
+echo [2/4] 引擎回归（对齐 + 计分 + 且或性质）
 ".venv\Scripts\python.exe" tests\test_parity.py || goto :fail
 echo.
-echo [3/3] 静态托管路径守卫（目录穿越）
+echo [3/4] 大模型输出守卫（病名词表）
+".venv\Scripts\python.exe" tests\test_llm_guard.py || goto :fail
+echo.
+echo [4/4] 静态托管路径守卫（目录穿越）
 ".venv\Scripts\python.exe" tests\test_static.py || goto :fail
 echo.
 echo 全部通过。

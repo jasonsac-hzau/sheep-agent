@@ -32,8 +32,8 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://api.deepseek.com/v1"
     llm_api_key: str = ""
     llm_model: str = "deepseek-chat"
-    llm_timeout: float = 8.0
-    llm_max_tokens: int = 900
+    llm_timeout: float = 15.0
+    llm_max_tokens: int = 1600
 
     # 服务
     app_env: str = "dev"                 # dev / test / prod

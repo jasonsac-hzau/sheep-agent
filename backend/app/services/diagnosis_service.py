@@ -45,9 +45,14 @@ async def complete(db: Session, execution: TurnExecution, text: str) -> dict[str
     """LLM 润色（可选）→ 落轮次 → 返回 done 载荷。"""
     result = execution.result
     session = execution.session
-    polished = await polish(result)
+    # 烈性病：话术必须逐字可控，禁止模型改写（实测会把"指向小反刍兽疫"弱化成"没有匹配"）
+    polished = None if result.get("redflag") else await polish(
+        result, known=set(get_kb().disease_groups))
     if polished:
         answer, sections = polished
+        model_status, hint = ModelStatus.OK, ""
+    elif result.get("redflag"):
+        answer, sections = result["answer"], result["sections"]
         model_status, hint = ModelStatus.OK, ""
     else:
         answer, sections = result["answer"], result["sections"]

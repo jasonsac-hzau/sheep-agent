@@ -29,6 +29,7 @@ SYSTEM = """你是羊病接诊医生的语言层助手。你只负责把结构�
 4. sections 的键固定为：redflag, conclusion, evidence, differential, pending, treatment, risk, prognosis；没有内容的键留空字符串。
 5. 不给任何用药剂量；涉及布病、口疮、炭疽时单列人员防护。
 6. 用词口语化，避免"反刍停止"这类术语时补一句大白话（如"不倒嚼"）。
+7. 每个 section 不超过 60 字，只写要点不展开；总输出控制在 500 字以内。
 """
 
 
@@ -53,8 +54,12 @@ def _payload(result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-async def polish(result: dict[str, Any]) -> tuple[str, dict[str, str]] | None:
-    """返回 (answer, sections)；任何失败都返回 None，由调用方走模板。"""
+async def polish(result: dict[str, Any],
+                 known: set[str] | None = None) -> tuple[str, dict[str, str]] | None:
+    """返回 (answer, sections)；任何失败都返回 None，由调用方走模板。
+
+    known：图谱内的全部病名，用于判断模型是否提到了候选之外的病。
+    """
     if not settings.llm_enabled:
         return None
     body = {
@@ -77,7 +82,12 @@ async def polish(result: dict[str, Any]) -> tuple[str, dict[str, str]] | None:
         if resp.status_code >= 400:
             log.warning("llm http %s: %s", resp.status_code, resp.text[:200])
             return None
-        content = resp.json()["choices"][0]["message"]["content"]
+        body_json = resp.json()
+        choice = body_json["choices"][0]
+        if choice.get("finish_reason") == "length":
+            log.warning("llm truncated at max_tokens=%s", settings.llm_max_tokens)
+            return None
+        content = choice["message"]["content"]
         data = json.loads(_strip_fence(content))
     except Exception as exc:  # 超时、网络、解析
         log.warning("llm failed: %s", exc)
@@ -88,15 +98,23 @@ async def polish(result: dict[str, Any]) -> tuple[str, dict[str, str]] | None:
     if not answer or not isinstance(sections, dict):
         return None
 
-    # 兜底校验：不得出现候选之外的病名
+    # 兜底校验：sections + answer 里不得出现候选之外的已知病名
     allowed = {r["disease"] for r in (result.get("ranked") or [])[:3]}
-    if allowed and _mentions_unknown_disease(answer, allowed):
-        log.warning("llm invented disease, fallback to template")
+    redflag_disease = (result.get("redflag") or {}).get("disease")
+    if redflag_disease:
+        allowed.add(redflag_disease)      # 红旗病例没有 ranked，病名在 redflag 里
+    text = answer + json.dumps(sections, ensure_ascii=False)
+    other = _mentions_other_disease(text, allowed, known or set())
+    if other:
+        log.warning("llm mentioned non-candidate disease: %s", other)
         return None
-    if re.search(r"\d+\s*(mg|ml|g|片|粒|支|IU)\b", answer + json.dumps(sections, ensure_ascii=False)):
+    if re.search(r"\d+\s*(mg|ml|g|片|粒|支|IU)\b", text):
         log.warning("llm output dosage, fallback")
         return None
 
+    usage = body_json.get("usage") or {}
+    log.info("llm ok model=%s in=%s out=%s", settings.llm_model,
+             usage.get("prompt_tokens"), usage.get("completion_tokens"))
     clean = {k: str(sections.get(k) or "") for k in SECTION_KEYS}
     return answer[:600], clean
 
@@ -109,15 +127,18 @@ def _strip_fence(text: str) -> str:
     return text
 
 
-def _mentions_unknown_disease(text: str, allowed: set[str]) -> bool:
-    """粗判：句中出现的"XX病/XX疫"若不在候选里，视为编造。"""
-    allowed_text = " ".join(allowed)
-    for m in re.finditer(r"[\u4e00-\u9fa5]{2,10}(?:病|疫|中毒|炎)", text):
-        name = m.group(0)
-        if name in allowed_text:
+def _mentions_other_disease(text: str, allowed: set[str], known: set[str]) -> str | None:
+    """只认图谱里的病名，避免把"这一类的病"当成病名（旧正则的主要误伤）。
+
+    跳过：候选本身；以及作为某个候选名子串出现的病名。
+    """
+    if not known:
+        return None
+    for name in known:
+        if not name or name in allowed:
             continue
-        # 通用词不算
-        if name in {"疾病", "传染病", "寄生虫病", "普通病", "代谢病", "中毒病", "炎症"}:
+        if any(name != a and name in a for a in allowed):
             continue
-        return True
-    return False
+        if name in text:
+            return name
+    return None

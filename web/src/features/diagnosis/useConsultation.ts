@@ -195,10 +195,12 @@ export function useConsultation() {
         }
         impression.value = payload.impression ?? null
         sections.value = payload.sections ?? {}
-        if (payload.model_status && payload.model_status !== 'ok') {
+        if (payload.model_status === 'rule') {
+          modelNotice.value = '未配置大模型，本次为规则引擎输出'
+        } else if (payload.model_status === 'degraded') {
           modelNotice.value = payload.model_hint
-            ? `大模型未启用（${payload.model_hint}），本次为规则引擎输出`
-            : '大模型未启用，本次为规则引擎输出'
+            ? `模型未生效（${payload.model_hint}），本次为规则引擎输出`
+            : '模型未生效，本次为规则引擎输出'
         }
       },
       onError: (e) => {

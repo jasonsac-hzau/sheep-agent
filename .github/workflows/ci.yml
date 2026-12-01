@@ -39,6 +39,9 @@ jobs:
       - name: 引擎回归（对齐 + 计分 + 且或性质）
         run: python tests/test_parity.py
 
+      - name: 大模型输出守卫（病名词表）
+        run: python tests/test_llm_guard.py
+
       - name: 静态托管路径守卫（目录穿越）
         run: python tests/test_static.py
 
