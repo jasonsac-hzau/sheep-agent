@@ -57,17 +57,38 @@ for r in (auth.router, consultations.router, predict.router, records.router,
 app.mount("/uploads", StaticFiles(directory=str(BACKEND_DIR / "uploads")), name="uploads")
 
 DIST = Path(PROJECT_DIR) / "web" / "dist"
-if DIST.exists():
+DIST_ROOT = DIST.resolve() if DIST.exists() else None
+
+
+def resolve_static(full_path: str, root: Path | None = None) -> Path | None:
+    """把 URL 路径映射到 dist 内的真实文件；越界或不存在返回 None。
+
+    目录穿越防护：/..%2f..%2fbackend%2f.env 解析后落在 dist 外，一律拒绝。
+    """
+    base = root if root is not None else DIST_ROOT
+    if not base or not full_path:
+        return None
+    try:
+        target = (base / full_path).resolve()
+    except (OSError, ValueError):
+        return None
+    if target.is_relative_to(base) and target.is_file():
+        return target
+    return None
+
+
+if DIST_ROOT:
     app.mount("/assets", StaticFiles(directory=str(DIST / "assets")), name="assets")
 
     @app.get("/{full_path:path}", include_in_schema=False)
     async def spa(full_path: str):
         if full_path.startswith("v1/") or full_path == "v1":
             raise NotFound("接口不存在")
-        candidate = DIST / full_path
-        if full_path and candidate.is_file():
-            return FileResponse(candidate)
-        return FileResponse(DIST / "index.html")
+        target = resolve_static(full_path)
+        if target:
+            return FileResponse(target)
+        # index.html 不缓存，避免发版后引用已被删除的 hash 资源
+        return FileResponse(DIST / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/healthz", include_in_schema=False)

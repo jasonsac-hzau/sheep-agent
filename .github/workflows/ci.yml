@@ -39,6 +39,9 @@ jobs:
       - name: 引擎回归（对齐 + 计分 + 且或性质）
         run: python tests/test_parity.py
 
+      - name: 静态托管路径守卫（目录穿越）
+        run: python tests/test_static.py
+
       - name: 迁移可在空库执行
         env:
           DB_URL: sqlite:///./data/ci.db
