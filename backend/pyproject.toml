@@ -1,0 +1,18 @@
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+src = ["app", "tests", "scripts"]
+exclude = ["migrations", ".venv"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"]        # 行宽交给 formatter，逻辑行由评审控制
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]
+"scripts/*" = ["T201"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"

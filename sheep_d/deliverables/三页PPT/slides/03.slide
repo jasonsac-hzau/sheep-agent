@@ -1,0 +1,105 @@
+<Slide style={{ width: 1280, height: 720, background: '#FFFFFF', padding: '52px 56px 18px 56px', display: 'flex', flexDirection: 'column', fontFamily: 'Microsoft YaHei' }}>
+
+  <Box style={{ flexDirection: 'column', flexShrink: 0 }}>
+    <Text style={{ fontSize: 36, fontWeight: 'bold', color: '#1F4E79', lineHeight: 1.2 }}>
+      同一条表现，只算一次分
+    </Text>
+    <Text style={{ fontSize: 20, color: '#5B6770', marginTop: 10, lineHeight: 1.4 }}>
+      三种算法：有一个就算、全都有才算、组合顶替不叠加
+    </Text>
+    <Box style={{ height: 1, background: '#D5DEE7', marginTop: 16 }} />
+  </Box>
+
+  <Box style={{ flexDirection: 'column', marginTop: 16, flexShrink: 0 }}>
+    <Text style={{ fontSize: 18, color: '#5B6770', marginBottom: 6 }}>
+      普通表现：看到就加分，一次 1–40 分
+    </Text>
+    <Table
+      style={{ width: '100%', height: 228 }}
+      defaultTextStyle={{ fontSize: 18, textAlign: 'left', color: '#1B2733' }}
+      defaultCellStyle={{
+        border: {
+          left: { width: 0, color: '#FFFFFF' },
+          right: { width: 0, color: '#FFFFFF' },
+          top: { width: 0, color: '#FFFFFF' },
+          bottom: { width: 1, color: '#E4EAF1' },
+        },
+        padding: { top: 8, bottom: 8, left: 8, right: 8 },
+      }}
+      cells={[
+        [
+          { text: '情况', textStyle: { bold: true, color: '#5B6770' } },
+          { text: '怎么算', textStyle: { bold: true, color: '#5B6770' } },
+          { text: '加多少', textStyle: { bold: true, color: '#5B6770' } },
+          { text: '不能这样做', textStyle: { bold: true, color: '#5B6770' } },
+        ],
+        [
+          { text: '“或”（3,953）', textStyle: { bold: true, color: '#1F4E79' } },
+          '少、慢、停，有一个就算',
+          '加这一组的分，取最高',
+          { text: '说了三个不能算三份', textStyle: { color: '#8A4B2A' } },
+        ],
+        [
+          { text: '“且”（255）', textStyle: { bold: true, color: '#1F4E79' } },
+          '几个必须一起出现',
+          '全中才加，只加一次',
+          { text: '缺一个就不能加分', textStyle: { color: '#8A4B2A' } },
+        ],
+        [
+          { text: '组合（95 组）', textStyle: { bold: true } },
+          '几个表现凑齐了',
+          '用组合分顶替成员分',
+          { text: '不能再加成员那一份', textStyle: { color: '#8A4B2A' } },
+        ],
+      ]}
+    />
+  </Box>
+
+  <Box style={{ flexDirection: 'row', gap: 36, marginTop: 20, flex: 1 }}>
+
+    <Box style={{ width: 636, flexDirection: 'column' }}>
+      <Text style={{ fontSize: 18, fontWeight: 'bold', color: '#5B6770' }}>最容易算错的三处</Text>
+
+      <Box style={{ flexDirection: 'row', gap: 10, marginTop: 10 }}>
+        <Text style={{ fontSize: 18, color: '#C8892B' }}>①</Text>
+        <Text style={{ fontSize: 18, color: '#1B2733', flex: 1, lineHeight: 1.5 }}>
+          同一句话被写进两条规则（全库 200 处）→ 只归一条
+        </Text>
+      </Box>
+      <Box style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
+        <Text style={{ fontSize: 18, color: '#C8892B' }}>②</Text>
+        <Text style={{ fontSize: 18, color: '#1B2733', flex: 1, lineHeight: 1.5 }}>
+          说了“发炎”又说“溃疡”→ 只算“溃疡”
+        </Text>
+      </Box>
+      <Box style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
+        <Text style={{ fontSize: 18, color: '#C8892B' }}>③</Text>
+        <Text style={{ fontSize: 18, color: '#1B2733', flex: 1, lineHeight: 1.5 }}>
+          组合已经加了分 → 成员不再单算
+        </Text>
+      </Box>
+    </Box>
+
+    <Box style={{ flex: 1, flexDirection: 'column', gap: 12 }}>
+      <Box style={{ flexDirection: 'column', padding: '10px 14px', background: '#F4F7FA', borderRadius: 4 }}>
+        <Text style={{ fontSize: 18, fontWeight: 'bold', color: '#1F4E79' }}>已经测过</Text>
+        <Text style={{ fontSize: 18, color: '#3C4A57', marginTop: 4, lineHeight: 1.4 }}>
+          8,446 条规则逐条试算，没有一条算错
+        </Text>
+      </Box>
+      <Box style={{ flexDirection: 'column', padding: '10px 14px', background: '#FBF6EC', borderRadius: 4 }}>
+        <Text style={{ fontSize: 18, fontWeight: 'bold', color: '#7A5A1E' }}>还没做完</Text>
+        <Text style={{ fontSize: 18, color: '#5A4520', marginTop: 4, lineHeight: 1.4 }}>
+          有些病表现记太少；还没有真实病例来验证准不准
+        </Text>
+      </Box>
+    </Box>
+
+  </Box>
+
+  <Box style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 10, flexShrink: 0 }}>
+    <Text style={{ fontSize: 18, color: '#8A97A4' }}>数据：关系表 4,208 条，2026-11-30</Text>
+    <Text style={{ fontSize: 18, color: '#8A97A4' }}>3 / 3</Text>
+  </Box>
+
+</Slide>

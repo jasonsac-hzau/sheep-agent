@@ -1,0 +1,13 @@
+/* 全局样式入口：设计 token + Tailwind utilities
+ *
+ * 刻意跳过 Tailwind 的 preflight（`tailwindcss/preflight.css`）：
+ * 它会重置 button/h1 等元素样式，与仍在迁移中的 Element Plus 组件冲突。
+ * 基础重置已由 design/tokens.css 承担。
+ */
+
+@layer theme, base, components, utilities;
+
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);
+
+@import './design/tokens.css';
