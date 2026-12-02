@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
@@ -106,14 +107,27 @@ async def stream_complete(db: Session, execution: TurnExecution,
         return
 
     sink: dict[str, Any] = {}
-    async for delta in stream_polish(result, known=set(get_kb().disease_groups), sink=sink):
-        yield {"type": "delta", "text": delta}
+    started = time.perf_counter()
+    async for kind, chunk in stream_polish(result, known=set(get_kb().disease_groups), sink=sink):
+        yield {"type": "thinking" if kind == "thinking" else "delta", "text": chunk}
+    cost = round((time.perf_counter() - started) * 1000)
 
-    if sink.get("answer"):
-        payload = _persist(db, session, text, result, sink["answer"], sink["sections"],
-                           ModelStatus.OK, "")
+    answer_ok = bool(sink.get("answer"))
+    answer = sink["answer"] if answer_ok else result["answer"]
+    sections = sink["sections"] if answer_ok else result["sections"]
+    # 把模型调用也写进 trace，刷新后仍能看到这段耗时
+    last_ts = result["trace"][-1]["ts_ms"] if result["trace"] else 0
+    result["trace"].append({
+        "step": len(result["trace"]) + 1, "action": "llm_polish",
+        "reason": "把结构化结论转成养殖户能听懂的话",
+        "summary": f"输出 {len(answer)} 字" if answer_ok else "回退模板",
+        "source": "llm", "ts_ms": last_ts, "duration_ms": cost,
+    })
+
+    if answer_ok:
+        payload = _persist(db, session, text, result, answer, sections, ModelStatus.OK, "")
     else:
-        payload = _persist(db, session, text, result, result["answer"], result["sections"],
+        payload = _persist(db, session, text, result, answer, sections,
                            ModelStatus.DEGRADED, "模型超时或输出未通过校验")
     yield {"type": "done", **payload}
 

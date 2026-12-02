@@ -60,6 +60,7 @@
           :model-notice="modelNotice"
           :thinking-count="thinking.length"
           :trace-count="traceSteps.length"
+          :trace-ms="traceMs"
           :thinking-open="thinkingOpen"
           :user-initial="userInitial"
           @send="onSend"
@@ -124,6 +125,10 @@ const {
   rebuild,
   saveRecord,
 } = useConsultation()
+
+const traceMs = computed(() =>
+  Math.round(traceSteps.value.reduce((sum, s) => sum + (s.duration_ms || 0), 0)),
+)
 
 const userInitial = computed(() => (getDisplayName() || 'U').slice(0, 1).toUpperCase())
 

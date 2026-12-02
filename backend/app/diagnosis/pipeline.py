@@ -8,6 +8,7 @@ decide 是规则判定，不是模型感觉（docs/LLM智能体项目方案.md �
 """
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from . import discriminate, output, redflags
@@ -166,11 +167,14 @@ def run(kb: KB, text: str, slots: dict[str, Any], state: dict[str, Any] | None =
     trace: list[dict[str, Any]] = []
     step = 0
 
+    started = time.perf_counter()
+
     def add(action: str, reason: str, summary: str = "", source: str = "", **extra):
         nonlocal step
         step += 1
         trace.append({"step": step, "action": action, "reason": reason,
-                      "summary": summary, "source": source, **extra})
+                      "summary": summary, "source": source,
+                      "ts_ms": round((time.perf_counter() - started) * 1000, 2), **extra})
 
     # 1) 解析
     answered = _apply_answer(state, text)

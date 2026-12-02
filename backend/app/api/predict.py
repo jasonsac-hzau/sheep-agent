@@ -1,14 +1,16 @@
 # -*- coding: utf-8 -*-
-"""问诊路由：SSE 帧格式在这里，业务在 diagnosis_service。"""
+"""问诊路由：SSE 帧格式与步骤编排在这里，业务在 diagnosis_service。"""
 from __future__ import annotations
 
 import json
 import logging
+import time
 from collections.abc import AsyncIterator
 
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 
+from ..config import settings
 from ..core.guards import CurrentUser, DbSession
 from ..schemas import PredictIn
 from ..services import diagnosis_service
@@ -21,31 +23,27 @@ def _sse(payload: dict) -> str:
     return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
 
+def _step_duration(trace: list[dict], index: int) -> float:
+    """当前步骤耗时 = 下一步时间戳 - 本步时间戳；最后一步记 0。"""
+    if index + 1 < len(trace):
+        return round(max(0.0, trace[index + 1].get("ts_ms", 0) - trace[index].get("ts_ms", 0)), 2)
+    return 0.0
+
+
 async def _trace_events(trace: list[dict]) -> AsyncIterator[str]:
     yield _sse({"type": "thinking_start"})
     yield _sse({"type": "thinking", "text": "读取图谱索引…"})
-    for step in trace:
+    for index, step in enumerate(trace):
         yield _sse({"type": "step_start", "step": step["step"], "action": step["action"],
-                    "reason": step["reason"], "source": step.get("source", "")})
+                    "reason": step["reason"], "source": step.get("source", ""),
+                    "ts_ms": step.get("ts_ms", 0)})
         yield _sse({"type": "tool_call", "tool": step["action"]})
         yield _sse({"type": "tool_result", "tool": step["action"],
                     "summary": step.get("summary", "")})
+        yield _sse({"type": "step_end", "step": step["step"],
+                    "duration_ms": _step_duration(trace, index)})
     yield _sse({"type": "thinking", "text": "生成结论…"})
     yield _sse({"type": "thinking_end"})
-
-
-async def _answer_events(events: AsyncIterator[dict]) -> AsyncIterator[str]:
-    """把 service 的 delta/done 转成 SSE 帧；delta 是模型真增量。"""
-    yield _sse({"type": "answer_start"})
-    done: dict | None = None
-    async for event in events:
-        if event.get("type") == "done":
-            done = {k: v for k, v in event.items() if k != "type"}
-        else:
-            yield _sse({"type": "answer_delta", "text": event.get("text", "")})
-    yield _sse({"type": "answer_end"})
-    if done:
-        yield _sse({"type": "done", **done})
 
 
 @router.post("/")
@@ -58,28 +56,56 @@ async def predict_stream(body: PredictIn, user: CurrentUser, db: DbSession):
     execution = diagnosis_service.begin(db, user, body.session_id, body.text)
 
     async def gen() -> AsyncIterator[str]:
-        async for chunk in _trace_events(execution.result["trace"]):
+        trace = execution.result["trace"]
+        async for chunk in _trace_events(trace):
             yield chunk
+
         redflag = execution.result.get("redflag")
         if redflag:
             yield _sse({"type": "notice",
                         "text": f"⚠️ 命中烈性病风险：{redflag['disease']}，已切换应急处置流程"})
-        events = diagnosis_service.stream_complete(db, execution, body.text)
+
+        # 模型调用单独作为一步，让用户看到这段真实耗时
+        use_llm = not redflag and settings.llm_enabled
+        llm_step = len(trace) + 1
+        llm_started = None
+        if use_llm:
+            llm_started = time.perf_counter()
+            yield _sse({"type": "step_start", "step": llm_step, "action": "llm_polish",
+                        "reason": "把结构化结论转成养殖户能听懂的话", "source": "llm",
+                        "ts_ms": 0})
+            yield _sse({"type": "tool_call", "tool": "llm_polish"})
+
+        yield _sse({"type": "answer_start"})
+        done: dict | None = None
+        emitted = 0
         try:
-            async for chunk in _answer_events(events):
-                yield chunk
+            async for event in diagnosis_service.stream_complete(db, execution, body.text):
+                if event.get("type") == "done":
+                    done = event
+                elif event.get("type") == "thinking":
+                    yield _sse({"type": "thinking_delta", "text": event.get("text", "")})
+                else:
+                    emitted += len(event.get("text", ""))
+                    yield _sse({"type": "answer_delta", "text": event.get("text", "")})
         except Exception:  # 流中断也要给前端一个收尾，避免气泡一直转圈
             log.exception("stream turn failed")
             result = execution.result
-            yield _sse({"type": "answer_end"})
-            yield _sse({"type": "done",
-                        "answer": result["answer"],
-                        "impression": result["impression"],
-                        "sections": result["sections"],
-                        "model_status": "degraded",
-                        "model_hint": "生成中断",
-                        "redflag": result.get("redflag"),
-                        "stage": result["stage"]})
+            done = {"type": "done", "answer": result["answer"],
+                    "impression": result["impression"], "sections": result["sections"],
+                    "model_status": "degraded", "model_hint": "生成中断",
+                    "redflag": result.get("redflag"), "stage": result["stage"]}
+        yield _sse({"type": "answer_end"})
+
+        if llm_started is not None:
+            cost = round((time.perf_counter() - llm_started) * 1000)
+            yield _sse({"type": "tool_result", "tool": "llm_polish",
+                        "summary": f"输出 {emitted} 字"})
+            yield _sse({"type": "step_end", "step": llm_step, "duration_ms": cost})
+
+        if done:
+            payload = {k: v for k, v in done.items() if k != "type"}
+            yield _sse({"type": "done", **payload})
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache",

@@ -164,13 +164,18 @@ async def _stream_once(result: dict[str, Any], known: set[str] | None,
                 usage = obj["usage"]
             choice = (obj.get("choices") or [{}])[0]
             finish_reason = choice.get("finish_reason") or finish_reason
-            delta = (choice.get("delta") or {}).get("content") or ""
-            if not delta:
+            delta = choice.get("delta") or {}
+            # 推理模型会先流 reasoning_content，单独作为思考事件推给前端
+            reasoning = delta.get("reasoning_content") or delta.get("reasoning") or ""
+            if reasoning:
+                yield "thinking", reasoning
+            content = delta.get("content") or ""
+            if not content:
                 continue
-            parts.append(delta)
-            chunk = extractor.feed(delta)
+            parts.append(content)
+            chunk = extractor.feed(content)
             if chunk:
-                yield chunk
+                yield "answer", chunk
 
     if finish_reason in ("length", "content_filter"):
         log.warning("llm stream stopped: %s", finish_reason)
@@ -205,9 +210,9 @@ async def stream_polish(result: dict[str, Any],
     for attempt in range(2):
         emitted = False
         try:
-            async for chunk in _stream_once(result, known, sink):
+            async for kind, text in _stream_once(result, known, sink):
                 emitted = True
-                yield chunk
+                yield kind, text
         except Exception as exc:  # 超时、断流
             log.warning("llm stream attempt %s failed: %s", attempt + 1, exc)
 

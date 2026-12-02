@@ -64,6 +64,7 @@
           <n-icon><ChevronForwardOutline :class="{ open: thinkingOpen }" class="chev" /></n-icon>
         </template>
         {{ thinkingLabel }}
+        <span v-if="sending && traceCount" class="live-dot" />
       </n-button>
       <n-tag v-if="modelNotice" size="small" type="warning" round>{{ modelNotice }}</n-tag>
     </div>
@@ -105,6 +106,7 @@ const props = defineProps<{
   modelNotice: string
   thinkingCount: number
   traceCount: number
+  traceMs: number
   thinkingOpen: boolean
   userInitial: string
 }>()
@@ -127,11 +129,16 @@ const listRef = ref<HTMLElement | null>(null)
 
 const hasThinking = computed(() => props.thinkingCount > 0 || props.traceCount > 0)
 const thinkingLabel = computed(() => {
-  const parts = []
-  if (props.traceCount) parts.push(`${props.traceCount} 个动作`)
+  const parts: string[] = []
+  if (props.traceCount) parts.push(`${props.traceCount} 步`)
+  if (props.traceMs) parts.push(fmtMs(props.traceMs))
   if (props.thinkingCount) parts.push(`${props.thinkingCount} 条事件`)
-  return `思考过程（${parts.join('，')}）`
+  return parts.length ? `思考过程 · ${parts.join(' · ')}` : '思考过程'
 })
+
+function fmtMs(ms: number): string {
+  return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`
+}
 
 function onKeydown(e: KeyboardEvent) {
   if (e.key !== 'Enter') return
@@ -417,6 +424,21 @@ defineExpose({ insert: (t: string) => (draft.value = t) })
 }
 
 /* 思考条 */
+.live-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--warning, #f59e0b);
+  animation: blink 1s ease-in-out infinite;
+}
+
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+
 .thinking-bar {
   display: flex;
   align-items: center;

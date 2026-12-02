@@ -121,6 +121,7 @@ sheep-agent/
 | [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | 安装、配置、启动、迁移、验收清单、故障排查、上线红线 |
 | [`docs/ENGINEERING_STANDARDS.md`](docs/ENGINEERING_STANDARDS.md) | 分层规则、错误码、行数上限、评审清单、代码守卫 |
 | [`docs/REFERENCE_SOURCE.md`](docs/REFERENCE_SOURCE.md) | 参考过的开源实现摘录：SSE 解析、增量翻译、空闲超时、重试边界 |
+| [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md) | 已发现但暂不修复的问题清单（按严重度） |
 | [`sheep_d/docs/技术选型决策.md`](sheep_d/docs/技术选型决策.md) | 选型决策记录与实施中修掉的问题 |
 | [`sheep_d/docs/智能体接入方案.md`](sheep_d/docs/智能体接入方案.md) | 图谱如何接智能体（对齐/检索/追问/关系利用） |
 | [`sheep_d/docs/LLM智能体项目方案.md`](sheep_d/docs/LLM智能体项目方案.md) | 9 个工具、效率设计、评测口径 |

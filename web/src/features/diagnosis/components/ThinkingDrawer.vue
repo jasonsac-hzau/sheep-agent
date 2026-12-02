@@ -1,11 +1,12 @@
-<!-- 思考抽屉：动作轨迹 + 事件 + 模型推理 -->
+<!-- 思考抽屉：动作轨迹（含耗时/工具）+ 事件 + 模型推理 -->
 <template>
-  <n-drawer :show="show" :width="420" placement="right" @update:show="$emit('update:show', $event)">
+  <n-drawer :show="show" :width="460" placement="right" @update:show="$emit('update:show', $event)">
     <n-drawer-content closable>
       <template #header>
         <div class="drawer-head">
           <span>思考过程</span>
           <n-tag v-if="sending" size="small" type="success" round>推理中</n-tag>
+          <span v-if="totalMs" class="total tabular">共 {{ fmt(totalMs) }}</span>
         </div>
       </template>
 
@@ -14,18 +15,31 @@
         <section v-if="steps.length" class="traces">
           <div class="sec-label">动作轨迹（{{ steps.length }}）</div>
           <ol class="timeline">
-            <li v-for="(s, i) in steps" :key="i" class="tl-item">
+            <li v-for="(s, i) in steps" :key="i" :class="['tl-item', s.status]">
               <span class="tl-dot" />
               <div class="tl-main">
                 <div class="tl-row">
                   <span class="tl-step">{{ s.step }}</span>
                   <span class="tl-action">{{ actionLabel(s.action) }}</span>
-                  <n-tag v-if="s.source" size="tiny" :bordered="false" :type="s.source === 'llm' ? 'info' : 'default'">
-                    {{ s.source }}
+                  <n-tag
+                    v-if="s.source"
+                    size="tiny"
+                    :bordered="false"
+                    :type="s.source === 'llm' ? 'info' : 'default'"
+                  >
+                    {{ sourceLabel(s.source) }}
                   </n-tag>
+                  <span v-if="s.status === 'running'" class="live-dot" />
+                  <span v-if="s.duration_ms !== undefined" class="tl-ms tabular">
+                    {{ fmt(s.duration_ms) }}
+                  </span>
                 </div>
                 <div v-if="s.reason" class="tl-reason">{{ s.reason }}</div>
-                <div v-if="s.summary" class="tl-tool">↳ {{ s.summary }}</div>
+                <div v-if="s.tool" class="tl-tool">
+                  <span class="tool-name">{{ s.tool }}</span>
+                  <span v-if="s.summary" class="tool-sum">· {{ s.summary }}</span>
+                </div>
+                <div v-else-if="s.summary" class="tl-tool">↳ {{ s.summary }}</div>
               </div>
             </li>
           </ol>
@@ -39,20 +53,25 @@
 
         <!-- 模型推理 -->
         <section v-if="reasoning" class="reasoning">
-          <div class="sec-label">模型推理</div>
-          <div class="rs-box">{{ reasoning }}</div>
+          <div class="sec-label">模型推理（生成过程原文）</div>
+          <div ref="rsBox" class="rs-box">{{ reasoning }}</div>
         </section>
 
-        <n-empty v-if="!steps.length && !thinking.length && !reasoning" description="暂无思考记录" class="empty" />
+        <n-empty
+          v-if="!steps.length && !thinking.length && !reasoning"
+          description="暂无思考记录"
+          class="empty"
+        />
       </div>
     </n-drawer-content>
   </n-drawer>
 </template>
 
 <script setup lang="ts">
+import { computed, nextTick, ref, watch } from 'vue'
 import type { ThinkingStep } from '@/lib/sse'
 
-defineProps<{
+const props = defineProps<{
   show: boolean
   steps: ThinkingStep[]
   thinking: string[]
@@ -63,18 +82,51 @@ defineProps<{
 defineEmits<{ 'update:show': [boolean] }>()
 
 const ACTION_LABEL: Record<string, string> = {
-  ask_symptom: '追问症状',
-  ask_slot: '追问信息',
-  query_differential: '查鉴别库',
-  query_treatment: '查治疗方案',
-  request_exam: '建议检查',
-  conclude: '给出结论',
-  stop: '结束问诊',
-  workflow: '按 SOP 推进',
-  goto_sop: '跳转 SOP 节点',
+  parse_case: '解析病例',
+  check_red_flags: '烈性病拦截',
+  resolve_terms: '术语对齐',
+  resolve_route: '路由定池',
+  score: '池内打分',
+  decide: '阈值判定',
+  discriminate: '追问选择',
+  finalize: '生成结论',
+  get_profile: '读取疾病画像',
+  llm_polish: '模型润色',
+}
+
+const SOURCE_LABEL: Record<string, string> = {
+  text: '原文',
+  graph: '图谱',
+  rule: '规则',
+  template: '模板',
+  llm: '模型',
 }
 
 const actionLabel = (a: string) => ACTION_LABEL[a] || a
+const sourceLabel = (s: string) => SOURCE_LABEL[s] || s
+
+const totalMs = computed(() =>
+  Math.round(props.steps.reduce((sum, s) => sum + (s.duration_ms || 0), 0)),
+)
+
+function fmt(ms: number): string {
+  if (ms < 1) return '<1ms'
+  if (ms < 1000) return `${Math.round(ms)}ms`
+  return `${(ms / 1000).toFixed(1)}s`
+}
+
+const rsBox = ref<HTMLElement | null>(null)
+
+function scrollToBottom() {
+  nextTick(() => {
+    const el = rsBox.value
+    if (el) el.scrollTop = el.scrollHeight
+  })
+}
+
+watch(() => props.reasoning, scrollToBottom)
+watch(() => props.steps.length, scrollToBottom)
+watch(() => props.show, (open) => open && scrollToBottom())
 </script>
 
 <style scoped>
@@ -82,6 +134,11 @@ const actionLabel = (a: string) => ACTION_LABEL[a] || a
   display: flex;
   align-items: center;
   gap: var(--space-3);
+}
+
+.total {
+  font-size: var(--text-xs);
+  color: var(--text-faint);
 }
 
 .drawer-body {
@@ -122,6 +179,11 @@ const actionLabel = (a: string) => ACTION_LABEL[a] || a
   box-shadow: 0 0 0 3px var(--brand-50);
 }
 
+.tl-item.running .tl-dot {
+  background: var(--warning, #f59e0b);
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.18);
+}
+
 .tl-row {
   display: flex;
   align-items: center;
@@ -141,6 +203,25 @@ const actionLabel = (a: string) => ACTION_LABEL[a] || a
   color: var(--text);
 }
 
+.tl-ms {
+  margin-left: auto;
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+}
+
+.live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warning, #f59e0b);
+  animation: blink 1s ease-in-out infinite;
+}
+
+@keyframes blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+
 .tl-reason {
   margin-top: 2px;
   font-size: var(--text-xs);
@@ -149,9 +230,21 @@ const actionLabel = (a: string) => ACTION_LABEL[a] || a
 }
 
 .tl-tool {
-  margin-top: 2px;
+  margin-top: 3px;
   font-size: var(--text-xs);
   color: var(--text-faint);
+  line-height: 1.6;
+}
+
+.tool-name {
+  padding: 0 5px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  font-family: var(--font-mono, ui-monospace, monospace);
+}
+
+.tool-sum {
+  margin-left: 4px;
 }
 
 /* 事件行 */
@@ -172,7 +265,7 @@ const actionLabel = (a: string) => ACTION_LABEL[a] || a
   line-height: 1.85;
   color: var(--text-muted);
   white-space: pre-wrap;
-  max-height: 340px;
+  max-height: 360px;
   overflow-y: auto;
 }
 

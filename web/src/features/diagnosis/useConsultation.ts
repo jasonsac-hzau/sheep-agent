@@ -116,7 +116,32 @@ export function useConsultation() {
 
   let abortCurrent: (() => void) | null = null
 
+  // 推理增量按帧合并，避免一字符一次渲染
+  let reasonBuf = ''
+  let reasonRaf = 0
+
+  function flushReasoning() {
+    if (!reasonBuf) return
+    reasoning.value += reasonBuf
+    reasonBuf = ''
+  }
+
+  function queueReasoning(text: string) {
+    reasonBuf += text
+    if (reasonRaf || typeof requestAnimationFrame === 'undefined') {
+      if (typeof requestAnimationFrame === 'undefined') flushReasoning()
+      return
+    }
+    reasonRaf = requestAnimationFrame(() => {
+      reasonRaf = 0
+      flushReasoning()
+    })
+  }
+
   function resetStreamState() {
+    if (reasonRaf) cancelAnimationFrame(reasonRaf)
+    reasonRaf = 0
+    reasonBuf = ''
     thinking.value = []
     reasoning.value = ''
     traceSteps.value = []
@@ -167,6 +192,21 @@ export function useConsultation() {
       const last = (data.turns || [])[(data.turns || []).length - 1]
       impression.value = (last?.impression as Impression) ?? null
       sections.value = last?.sections ?? {}
+
+      // 恢复上一轮的步骤轨迹（耗时按相邻时间戳差推算）
+      try {
+        const trace = await consultApi.trace(id)
+        const steps = ((trace?.steps || []) as ThinkingStep[]).map((s, i, arr) => ({
+          ...s,
+          duration_ms: s.duration_ms ?? (i + 1 < arr.length
+            ? Math.max(0, (arr[i + 1].ts_ms || 0) - (s.ts_ms || 0))
+            : 0),
+          status: 'ok' as const,
+        }))
+        traceSteps.value = steps
+      } catch {
+        traceSteps.value = []
+      }
       return true
     } catch {
       try {
@@ -207,7 +247,7 @@ export function useConsultation() {
         thinking.value = [...thinking.value, t]
       },
       onThinkingDelta: (t) => {
-        reasoning.value += t
+        queueReasoning(t)
       },
       onStepStart: (p) => {
         traceSteps.value = [
@@ -218,18 +258,37 @@ export function useConsultation() {
             reason: p.reason,
             source: p.source,
             summary: '',
+            ts_ms: p.ts_ms || 0,
+            status: 'running',
           },
         ]
       },
       onToolCall: (p) => {
-        const last = traceSteps.value[traceSteps.value.length - 1]
-        if (last && last.action === p.tool) last.summary = '调用中…'
-        traceSteps.value = [...traceSteps.value]
+        const list = [...traceSteps.value]
+        const last = [...list].reverse().find((s) => s.action === p.tool)
+        if (last) {
+          last.tool = p.tool
+          last.summary = '调用中…'
+          last.status = 'running'
+        }
+        traceSteps.value = list
       },
       onToolResult: (p) => {
         const list = [...traceSteps.value]
         const last = [...list].reverse().find((s) => s.action === p.tool)
-        if (last) last.summary = p.summary
+        if (last) {
+          last.summary = p.summary
+          last.status = 'ok'
+        }
+        traceSteps.value = list
+      },
+      onStepEnd: (p) => {
+        const list = [...traceSteps.value]
+        const target = list.find((s) => s.step === p.step)
+        if (target) {
+          target.duration_ms = p.duration_ms
+          target.status = 'ok'
+        }
         traceSteps.value = list
       },
       onAnswerDelta: (t) => {
@@ -240,6 +299,7 @@ export function useConsultation() {
         modelNotice.value = typeof t === 'string' ? t : ''
       },
       onDone: (payload) => {
+        flushReasoning()
         sending.value = false
         const m = messages.value[idx]
         if (m) {

@@ -133,6 +133,12 @@ web/src/
 
 首字延迟取决于模型是否带推理：`deepseek-chat` 约 0.5s，`deepseek-flash` 约 4–6s（先产出 reasoning）。
 
+思考过程细化到“可审计”：
+
+- 图谱每一步发 `step_start`（含 `ts_ms`）、`tool_call`、`tool_result`、`step_end`（含 `duration_ms`）；
+- 模型调用作为第 8 步 `llm_polish` 单独计时，用户能看到这段真实耗时；
+- 推理模型的 `reasoning_content` 以 `thinking_delta` 逐段推送，抽屉里按原文展示（前端按帧合并，避免一字符一渲染）。
+
 > SSE 用纯 ASGI 中间件包装，未使用 `BaseHTTPMiddleware`，避免流被整体缓冲。
 
 ---

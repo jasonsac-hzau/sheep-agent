@@ -16,6 +16,13 @@ export interface ThinkingStep {
   source?: string
   rejected?: boolean
   summary?: string
+  /** 相对本次推理开始的时间偏移（毫秒） */
+  ts_ms?: number
+  /** 该步骤耗时（毫秒） */
+  duration_ms?: number
+  /** 关联工具名 */
+  tool?: string
+  status?: 'running' | 'ok' | 'error'
 }
 
 export interface StreamHandlers {
@@ -27,6 +34,7 @@ export interface StreamHandlers {
   onAnswerDelta?: (text: string) => void
   onAnswerEnd?: () => void
   onStepStart?: (p: any) => void
+  onStepEnd?: (p: any) => void
   onAction?: (p: any) => void
   onToolCall?: (p: any) => void
   onToolResult?: (p: any) => void
@@ -136,6 +144,9 @@ function dispatch(payload: any, h: PredictStreamOptions) {
       break
     case 'step_start':
       h.onStepStart?.(payload)
+      break
+    case 'step_end':
+      h.onStepEnd?.(payload)
       break
     case 'action':
       h.onAction?.(payload)
