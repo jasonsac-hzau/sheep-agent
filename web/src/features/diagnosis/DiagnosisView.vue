@@ -58,15 +58,11 @@
           :active="active"
           :sending="sending"
           :model-notice="modelNotice"
-          :thinking-count="thinking.length"
-          :trace-count="traceSteps.length"
-          :trace-ms="traceMs"
-          :thinking-open="thinkingOpen"
+          :scroll-tick="scrollTick"
           :user-initial="userInitial"
           @send="onSend"
           @pick="onPick"
           @start="formRef?.open()"
-          @toggle-thinking="onToggleThinking"
         />
       </div>
 
@@ -76,14 +72,6 @@
     </div>
 
     <SessionForm ref="formRef" :setup="setup" @save="onSetupSave" />
-    <ThinkingDrawer
-      :show="thinkingOpen"
-      @update:show="onThinkingShow"
-      :steps="traceSteps"
-      :thinking="thinking"
-      :reasoning="reasoning"
-      :sending="sending"
-    />
   </div>
 </template>
 
@@ -94,7 +82,6 @@ import { AddOutline, RefreshOutline, SaveOutline, WarningOutline } from '@vicons
 import ChatStream from './components/ChatStream.vue'
 import ConclusionPanel from './components/ConclusionPanel.vue'
 import SessionForm from './components/SessionForm.vue'
-import ThinkingDrawer from './components/ThinkingDrawer.vue'
 import { useConsultation } from './useConsultation'
 import { getDisplayName } from '@/lib/api/client'
 
@@ -103,9 +90,6 @@ const dialog = useDialog()
 
 const formRef = ref<InstanceType<typeof SessionForm> | null>(null)
 const chatRef = ref<InstanceType<typeof ChatStream> | null>(null)
-const thinkingOpen = ref(false)
-// 默认展开：每轮提问自动打开；用户手动收起后不再自动弹出
-const thinkingAuto = ref(true)
 
 const {
   setup,
@@ -114,9 +98,7 @@ const {
   sheepId,
   modeText,
   messages,
-  thinking,
-  reasoning,
-  traceSteps,
+  scrollTick,
   impression,
   sections,
   modelNotice,
@@ -129,10 +111,6 @@ const {
   saveRecord,
 } = useConsultation()
 
-const traceMs = computed(() =>
-  Math.round(traceSteps.value.reduce((sum, s) => sum + (s.duration_ms || 0), 0)),
-)
-
 const userInitial = computed(() => (getDisplayName() || 'U').slice(0, 1).toUpperCase())
 
 function onSetupSave(next: any) {
@@ -140,18 +118,7 @@ function onSetupSave(next: any) {
 }
 
 function onSend(text: string) {
-  if (thinkingAuto.value) thinkingOpen.value = true
   send(text)
-}
-
-function onToggleThinking() {
-  thinkingOpen.value = !thinkingOpen.value
-  if (!thinkingOpen.value) thinkingAuto.value = false
-}
-
-function onThinkingShow(show: boolean) {
-  thinkingOpen.value = show
-  if (!show) thinkingAuto.value = false
 }
 
 /** 点击「待补充」chip 或空态示例：填进输入框，让用户自己确认后再发 */
@@ -166,7 +133,6 @@ async function onRebuild() {
     positiveText: '重建',
     negativeText: '取消',
     onPositiveClick: async () => {
-      thinkingAuto.value = true
       await rebuild()
     },
   })

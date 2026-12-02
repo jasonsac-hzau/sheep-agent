@@ -55,6 +55,8 @@ def turn_item(t: Turn) -> dict[str, Any]:
         "ai_text": t.ai_text,
         "sections": loads(t.sections_json, {}),
         "impression": loads(t.impression_json, None),
+        # 每轮自己的步骤轨迹：刷新后可在气泡内还原思考过程
+        "trace": loads(t.trace_json, []),
         "created_at": fmt_time(t.created_at),
     }
 

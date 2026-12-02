@@ -137,6 +137,10 @@ agent 路径的服务端顺序：
 4. `llm_polish` 用 `stream=true` 产出 `answer_delta` 真增量；
 5. 落 `turns` 表（含 sections / impression / trace），更新会话 `stage/turn_count/state`。
 
+思考过程渲染在 **assistant 气泡内**（`InlineThinking.vue`，参照 harness `ReasoningRow`）：
+运行中展开并显示“N 步 · 当前动作…”，结束后自动收起为“N 步 · 总耗时”，点击可再展开。
+每轮轨迹随 `turn.trace` 返回，刷新后每条 AI 消息各自还原自己的步骤，不再只有最后一轮。
+
 ### 4.1 agent 的工具面
 
 | 阶段 | 工具 | 后端实现 |

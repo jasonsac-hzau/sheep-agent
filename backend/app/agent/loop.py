@@ -90,6 +90,13 @@ def _assemble(ctx: ToolContext, trace: list[dict]) -> dict[str, Any]:
             "negated": ctx.state.get("negated") or [],
             "unmatched": ctx.state.get("unmatched") or [], "forced": forced,
         }
+    # 润色阶段允许提到“已路由组内”的病（它们是引擎打过分、只是没进前三的鉴别项）
+    groups = ctx.groups or list(ctx.state.get("pool") or [])
+    allowed: list[str] = []
+    for g in groups:
+        if g in ctx.kb.grp_dis:
+            allowed.extend(ctx.kb.grp_dis[g])
+    result["allowed_diseases"] = sorted(set(allowed))[:40]
     result["agent"] = {"steps": len(trace), "reason": sub.get("reason", "")}
     return pipeline.finalize_result(result, ctx.state, trace)
 

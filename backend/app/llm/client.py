@@ -85,6 +85,8 @@ def _validate_output(data: dict[str, Any], result: dict[str, Any],
         return None
 
     allowed = {r["disease"] for r in (result.get("ranked") or [])[:3]}
+    # agent 链路会带上“已路由组内”的病名，避免把合法鉴别项当幻觉
+    allowed |= set(result.get("allowed_diseases") or [])
     redflag_disease = (result.get("redflag") or {}).get("disease")
     if redflag_disease:
         allowed.add(redflag_disease)      # 红旗病例没有 ranked，病名在 redflag 里

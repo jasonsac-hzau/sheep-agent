@@ -221,7 +221,8 @@ export function isModelStreamIdleTimeoutError(
 | 首字前重试 | `backend/app/llm/client.py` 的 `stream_polish` | 只在“未吐出任何字符”时重试一次 |
 | 空闲超时 | `.env` 的 `LLM_TIMEOUT`（默认 15s） | 暂未做按重试递增 |
 | 流中断收尾 | `backend/app/api/predict.py` + `web/src/lib/sse.ts` | 服务端补 `done`，前端未收到 `done` 时主动结束气泡 |
-| 推理 / 工具分块展示 | `web/src/features/diagnosis/components/ThinkingDrawer.vue` | 按步骤渲染动作、工具名、摘要与耗时；推理原文单列，按帧合并刷新 |
+| 推理行内披露 | `web/src/features/diagnosis/components/InlineThinking.vue` | 参照 harness `ReasoningRow`：渲染在 assistant 气泡内，收起态一行摘要（运行中显示当前步骤），展开后是步骤时间线 + 推理原文 |
+| 流式摘要 | 同上 `metaText` | 运行中 `N 步 · 当前动作…`，结束后 `N 步 · 总耗时` |
 
 ---
 

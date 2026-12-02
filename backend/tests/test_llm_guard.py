@@ -38,6 +38,10 @@ def main() -> int:
     ok(_mentions_other_disease("羊痘", allowed, set()), None, "无图谱病名时不做词表校验")
     ok(_mentions_other_disease("沙门氏菌病", allowed, {"沙门氏菌病"}), None,
        "作为候选名子串的病名跳过")
+    # agent 链路把“已路由组内”的病名一并放行（它们是引擎打过分、没进前三的鉴别项）
+    relaxed = allowed | {"瘤胃酸中毒"}
+    ok(_mentions_other_disease("还需排除瘤胃酸中毒", relaxed, known), None,
+       "组内鉴别病名不拦截")
 
     print(f"\n通过 {PASS} 项")
     return 0

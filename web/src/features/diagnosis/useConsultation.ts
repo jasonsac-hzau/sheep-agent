@@ -23,6 +23,14 @@ export interface ChatMessage {
   text: string
   streaming?: boolean
   time?: string
+  /** 本轮工具轨迹，渲染在气泡内 */
+  steps?: ThinkingStep[]
+  /** 模型推理原文（流式追加） */
+  reasoning?: string
+  /** 是否仍在跑 */
+  live?: boolean
+  /** 轨迹是否收起 */
+  collapsed?: boolean
 }
 
 export type RunMode = 'A' | 'B' | 'C'
@@ -85,9 +93,8 @@ export function useConsultation() {
   const setup = reactive<SetupSlots>(emptySetup())
 
   const messages = ref<ChatMessage[]>([])
-  const thinking = ref<string[]>([])
-  const reasoning = ref('')
-  const traceSteps = shallowRef<ThinkingStep[]>([])
+  /** 步骤变化时自增，供聊天区触发滚动 */
+  const scrollTick = ref(0)
   const impression = ref<Impression | null>(null)
   const sections = ref<Record<string, string>>({})
   const modelNotice = ref('')
@@ -119,10 +126,12 @@ export function useConsultation() {
   // 推理增量按帧合并，避免一字符一次渲染
   let reasonBuf = ''
   let reasonRaf = 0
+  let currentAi = -1
 
   function flushReasoning() {
     if (!reasonBuf) return
-    reasoning.value += reasonBuf
+    const m = messages.value[currentAi]
+    if (m) m.reasoning = (m.reasoning || '') + reasonBuf
     reasonBuf = ''
   }
 
@@ -142,15 +151,24 @@ export function useConsultation() {
     if (reasonRaf) cancelAnimationFrame(reasonRaf)
     reasonRaf = 0
     reasonBuf = ''
-    thinking.value = []
-    reasoning.value = ''
-    traceSteps.value = []
     modelNotice.value = ''
   }
 
   function pushAi(text = ''): number {
-    messages.value.push({ role: 'ai', text, streaming: true, time: nowTime() })
-    return messages.value.length - 1
+    messages.value.push({
+      role: 'ai', text, streaming: true, time: nowTime(),
+      steps: [], reasoning: '', live: true, collapsed: false,
+    })
+    currentAi = messages.value.length - 1
+    return currentAi
+  }
+
+  /** 气泡内的步骤数组（当前这轮） */
+  function stepsOf(idx: number): ThinkingStep[] {
+    const m = messages.value[idx]
+    if (!m) return []
+    if (!m.steps) m.steps = []
+    return m.steps
   }
 
   function applyCreated(data: ConsultationCreated) {
@@ -186,27 +204,17 @@ export function useConsultation() {
         const time = (t.created_at || '').slice(11, 16)
         return [
           { role: 'user' as const, text: t.user_text, time },
-          { role: 'ai' as const, text: t.ai_text, time },
+          {
+            role: 'ai' as const, text: t.ai_text, time,
+            steps: (t.trace || []).map((s) => ({ ...(s as ThinkingStep), status: 'ok' as const })),
+            reasoning: '', live: false, collapsed: true,
+          },
         ]
       })
       const last = (data.turns || [])[(data.turns || []).length - 1]
       impression.value = (last?.impression as Impression) ?? null
       sections.value = last?.sections ?? {}
 
-      // 恢复上一轮的步骤轨迹（耗时按相邻时间戳差推算）
-      try {
-        const trace = await consultApi.trace(id)
-        const steps = ((trace?.steps || []) as ThinkingStep[]).map((s, i, arr) => ({
-          ...s,
-          duration_ms: s.duration_ms ?? (i + 1 < arr.length
-            ? Math.max(0, (arr[i + 1].ts_ms || 0) - (s.ts_ms || 0))
-            : 0),
-          status: 'ok' as const,
-        }))
-        traceSteps.value = steps
-      } catch {
-        traceSteps.value = []
-      }
       return true
     } catch {
       try {
@@ -243,54 +251,44 @@ export function useConsultation() {
 
     abortCurrent = predictStream(sessionId.value, text, {
       onThinkingStart: resetStreamState,
-      onThinking: (t) => {
-        thinking.value = [...thinking.value, t]
-      },
+      onThinking: () => {},
       onThinkingDelta: (t) => {
         queueReasoning(t)
       },
       onStepStart: (p) => {
-        traceSteps.value = [
-          ...traceSteps.value,
-          {
-            step: p.step,
-            action: p.action,
-            reason: p.reason,
-            source: p.source,
-            summary: '',
-            ts_ms: p.ts_ms || 0,
-            status: 'running',
-          },
-        ]
+        stepsOf(idx).push({
+          step: p.step,
+          action: p.action,
+          reason: p.reason,
+          source: p.source,
+          summary: '',
+          ts_ms: p.ts_ms || 0,
+          status: 'running',
+        })
+        scrollTick.value++
       },
       onToolCall: (p) => {
-        const list = [...traceSteps.value]
-        const last = [...list].reverse().find((s) => s.action === p.tool)
+        const last = [...stepsOf(idx)].reverse().find((s) => s.action === p.tool)
         if (last) {
           last.tool = p.tool
           last.args = p.args || ''
           last.summary = '调用中…'
           last.status = 'running'
         }
-        traceSteps.value = list
       },
       onToolResult: (p) => {
-        const list = [...traceSteps.value]
-        const last = [...list].reverse().find((s) => s.action === p.tool)
+        const last = [...stepsOf(idx)].reverse().find((s) => s.action === p.tool)
         if (last) {
           last.summary = p.summary
           last.status = p.ok === false ? 'error' : 'ok'
         }
-        traceSteps.value = list
       },
       onStepEnd: (p) => {
-        const list = [...traceSteps.value]
-        const target = list.find((s) => s.step === p.step)
+        const target = stepsOf(idx).find((s) => s.step === p.step)
         if (target) {
           target.duration_ms = p.duration_ms
           target.status = 'ok'
         }
-        traceSteps.value = list
       },
       onAnswerDelta: (t) => {
         const m = messages.value[idx]
@@ -306,6 +304,8 @@ export function useConsultation() {
         if (m) {
           m.text = payload.answer || m.text
           m.streaming = false
+          m.live = false
+          m.collapsed = true
         }
         impression.value = payload.impression ?? null
         sections.value = payload.sections ?? {}
@@ -322,6 +322,8 @@ export function useConsultation() {
         const m = messages.value[idx]
         if (m) {
           m.streaming = false
+          m.live = false
+          m.collapsed = true
           m.text = m.text || '推理失败，请重试或换个说法描述。'
         }
         modelNotice.value = '无法连接后端，请确认服务已启动'
@@ -454,9 +456,7 @@ export function useConsultation() {
     modeText: computed(() => MODE_TEXT[mode.value] || mode.value),
     setup,
     messages,
-    thinking,
-    reasoning,
-    traceSteps,
+    scrollTick,
     impression,
     sections,
     modelNotice,

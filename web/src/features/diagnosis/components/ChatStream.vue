@@ -8,6 +8,14 @@
             <n-icon :size="17"><PulseOutline /></n-icon>
           </n-avatar>
           <div class="bubble-wrap">
+            <InlineThinking
+              v-if="m.role === 'ai' && (m.steps?.length || m.reasoning || m.live)"
+              :steps="m.steps || []"
+              :reasoning="m.reasoning || ''"
+              :live="!!m.live"
+              :collapsed="!!m.collapsed"
+              @toggle="toggleThinking(i)"
+            />
             <div :class="['bubble', m.role]">
               <MarkdownView v-if="m.role === 'ai' && m.text" :text="m.text" />
               <template v-else-if="m.text">{{ m.text }}</template>
@@ -57,16 +65,8 @@
       </div>
     </div>
 
-    <!-- 思考过程 -->
-    <div v-if="hasThinking" class="thinking-bar">
-      <n-button text size="small" @click="$emit('toggle-thinking')">
-        <template #icon>
-          <n-icon><ChevronForwardOutline :class="{ open: thinkingOpen }" class="chev" /></n-icon>
-        </template>
-        {{ thinkingLabel }}
-        <span v-if="sending && traceCount" class="live-dot" />
-      </n-button>
-      <n-tag v-if="modelNotice" size="small" type="warning" round>{{ modelNotice }}</n-tag>
+    <div v-if="modelNotice" class="notice-bar">
+      <n-tag size="small" type="warning" round>{{ modelNotice }}</n-tag>
     </div>
 
     <!-- 输入 -->
@@ -95,8 +95,9 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { PulseOutline, ChevronForwardOutline, AddOutline } from '@vicons/ionicons5'
+import { PulseOutline, AddOutline } from '@vicons/ionicons5'
 import MarkdownView from '@/components/ui/MarkdownView.vue'
+import InlineThinking from './InlineThinking.vue'
 import type { ChatMessage } from '../useConsultation'
 
 const props = defineProps<{
@@ -104,10 +105,7 @@ const props = defineProps<{
   active: boolean
   sending: boolean
   modelNotice: string
-  thinkingCount: number
-  traceCount: number
-  traceMs: number
-  thinkingOpen: boolean
+  scrollTick: number
   userInitial: string
 }>()
 
@@ -115,7 +113,6 @@ const emit = defineEmits<{
   send: [string]
   pick: [string]
   start: []
-  'toggle-thinking': []
 }>()
 
 const EXAMPLES = [
@@ -127,17 +124,9 @@ const EXAMPLES = [
 const draft = ref('')
 const listRef = ref<HTMLElement | null>(null)
 
-const hasThinking = computed(() => props.thinkingCount > 0 || props.traceCount > 0)
-const thinkingLabel = computed(() => {
-  const parts: string[] = []
-  if (props.traceCount) parts.push(`${props.traceCount} 步`)
-  if (props.traceMs) parts.push(fmtMs(props.traceMs))
-  if (props.thinkingCount) parts.push(`${props.thinkingCount} 条事件`)
-  return parts.length ? `思考过程 · ${parts.join(' · ')}` : '思考过程'
-})
-
-function fmtMs(ms: number): string {
-  return ms < 1000 ? `${Math.round(ms)}ms` : `${(ms / 1000).toFixed(1)}s`
+function toggleThinking(index: number) {
+  const m = props.messages[index]
+  if (m) m.collapsed = !m.collapsed
 }
 
 function onKeydown(e: KeyboardEvent) {
@@ -157,7 +146,7 @@ function submit() {
 
 /** 新消息或流式增量到达时滚到底 */
 watch(
-  () => props.messages.map((m) => m.text.length).join(','),
+  () => `${props.scrollTick}|${props.messages.map((m) => m.text.length).join(',')}`,
   async () => {
     await nextTick()
     const el = listRef.value
@@ -424,36 +413,12 @@ defineExpose({ insert: (t: string) => (draft.value = t) })
 }
 
 /* 思考条 */
-.live-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-left: 6px;
-  border-radius: 50%;
-  background: var(--warning, #f59e0b);
-  animation: blink 1s ease-in-out infinite;
-}
-
-@keyframes blink {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.25; }
-}
-
-.thinking-bar {
+.notice-bar {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
   padding: var(--space-2) var(--space-5);
   border-top: 1px solid var(--border);
   background: var(--surface-raised);
-}
-
-.chev {
-  transition: transform var(--dur) var(--ease);
-}
-
-.chev.open {
-  transform: rotate(90deg);
 }
 
 /* 输入区 */

@@ -91,6 +91,8 @@ export interface SessionTurn {
   created_at: string
   sections?: Record<string, string>
   impression?: Impression | null
+  /** 该轮的步骤轨迹，用于刷新后还原气泡内的思考过程 */
+  trace?: Array<Record<string, unknown>>
 }
 
 export interface SessionDetail {
