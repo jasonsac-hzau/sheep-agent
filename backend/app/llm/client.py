@@ -17,6 +17,7 @@ import httpx
 
 from ..config import settings
 from ..diagnosis.output import SECTION_KEYS
+from .stream_json import AnswerExtractor
 
 log = logging.getLogger("llm")
 
@@ -30,6 +31,7 @@ SYSTEM = """你是羊病接诊医生的语言层助手。你只负责把结构�
 5. 不给任何用药剂量；涉及布病、口疮、炭疽时单列人员防护。
 6. 用词口语化，避免"反刍停止"这类术语时补一句大白话（如"不倒嚼"）。
 7. 每个 section 不超过 60 字，只写要点不展开；总输出控制在 500 字以内。
+8. JSON 里必须先写 answer 字段，再写 sections，便于边生成边展示。
 """
 
 
@@ -54,15 +56,8 @@ def _payload(result: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-async def polish(result: dict[str, Any],
-                 known: set[str] | None = None) -> tuple[str, dict[str, str]] | None:
-    """返回 (answer, sections)；任何失败都返回 None，由调用方走模板。
-
-    known：图谱内的全部病名，用于判断模型是否提到了候选之外的病。
-    """
-    if not settings.llm_enabled:
-        return None
-    body = {
+def _request_body(result: dict[str, Any], *, stream: bool = False) -> dict[str, Any]:
+    body: dict[str, Any] = {
         "model": settings.llm_model,
         "messages": [
             {"role": "system", "content": SYSTEM},
@@ -72,33 +67,19 @@ async def polish(result: dict[str, Any],
         "max_tokens": settings.llm_max_tokens,
         "response_format": {"type": "json_object"},
     }
-    try:
-        async with httpx.AsyncClient(timeout=settings.llm_timeout) as client:
-            resp = await client.post(
-                settings.llm_base_url.rstrip("/") + "/chat/completions",
-                headers={"Authorization": f"Bearer {settings.llm_api_key}"},
-                json=body,
-            )
-        if resp.status_code >= 400:
-            log.warning("llm http %s: %s", resp.status_code, resp.text[:200])
-            return None
-        body_json = resp.json()
-        choice = body_json["choices"][0]
-        if choice.get("finish_reason") == "length":
-            log.warning("llm truncated at max_tokens=%s", settings.llm_max_tokens)
-            return None
-        content = choice["message"]["content"]
-        data = json.loads(_strip_fence(content))
-    except Exception as exc:  # 超时、网络、解析
-        log.warning("llm failed: %s", exc)
-        return None
+    if stream:
+        body["stream"] = True
+    return body
 
+
+def _validate_output(data: dict[str, Any], result: dict[str, Any],
+                     known: set[str] | None) -> tuple[str, dict[str, str]] | None:
+    """结构 + 病名 + 剂量三重校验；不通过返回 None。"""
     answer = str(data.get("answer") or "").strip()
     sections = data.get("sections") or {}
     if not answer or not isinstance(sections, dict):
         return None
 
-    # 兜底校验：sections + answer 里不得出现候选之外的已知病名
     allowed = {r["disease"] for r in (result.get("ranked") or [])[:3]}
     redflag_disease = (result.get("redflag") or {}).get("disease")
     if redflag_disease:
@@ -112,11 +93,130 @@ async def polish(result: dict[str, Any],
         log.warning("llm output dosage, fallback")
         return None
 
+    clean = {k: str(sections.get(k) or "") for k in SECTION_KEYS}
+    return answer[:600], clean
+
+
+async def polish(result: dict[str, Any],
+                 known: set[str] | None = None) -> tuple[str, dict[str, str]] | None:
+    """非流式：返回 (answer, sections)；任何失败都返回 None，由调用方走模板。"""
+    if not settings.llm_enabled:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=settings.llm_timeout) as client:
+            resp = await client.post(
+                settings.llm_base_url.rstrip("/") + "/chat/completions",
+                headers={"Authorization": f"Bearer {settings.llm_api_key}"},
+                json=_request_body(result),
+            )
+        if resp.status_code >= 400:
+            log.warning("llm http %s: %s", resp.status_code, resp.text[:200])
+            return None
+        body_json = resp.json()
+        choice = body_json["choices"][0]
+        if choice.get("finish_reason") == "length":
+            log.warning("llm truncated at max_tokens=%s", settings.llm_max_tokens)
+            return None
+        data = json.loads(_strip_fence(choice["message"]["content"]))
+    except Exception as exc:  # 超时、网络、解析
+        log.warning("llm failed: %s", exc)
+        return None
+
+    validated = _validate_output(data, result, known)
+    if not validated:
+        return None
     usage = body_json.get("usage") or {}
     log.info("llm ok model=%s in=%s out=%s", settings.llm_model,
              usage.get("prompt_tokens"), usage.get("completion_tokens"))
-    clean = {k: str(sections.get(k) or "") for k in SECTION_KEYS}
-    return answer[:600], clean
+    return validated
+
+
+async def _stream_once(result: dict[str, Any], known: set[str] | None,
+                        sink: dict[str, Any]):
+    """单次流式请求：产出 answer 增量，结束时把校验结果写入 sink。"""
+    extractor = AnswerExtractor()
+    parts: list[str] = []
+    finish_reason: str | None = None
+    usage: dict[str, Any] = {}
+
+    async with httpx.AsyncClient(timeout=settings.llm_timeout) as client, client.stream(
+        "POST",
+        settings.llm_base_url.rstrip("/") + "/chat/completions",
+        headers={"Authorization": f"Bearer {settings.llm_api_key}"},
+        json=_request_body(result, stream=True),
+    ) as resp:
+        if resp.status_code >= 400:
+            raw = await resp.aread()
+            log.warning("llm stream http %s: %s", resp.status_code, raw[:200])
+            return
+        async for line in resp.aiter_lines():
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            try:
+                obj = json.loads(data)
+            except json.JSONDecodeError:
+                log.warning("llm stream malformed frame: %s", data[:80])
+                continue
+            if obj.get("usage"):
+                usage = obj["usage"]
+            choice = (obj.get("choices") or [{}])[0]
+            finish_reason = choice.get("finish_reason") or finish_reason
+            delta = (choice.get("delta") or {}).get("content") or ""
+            if not delta:
+                continue
+            parts.append(delta)
+            chunk = extractor.feed(delta)
+            if chunk:
+                yield chunk
+
+    if finish_reason in ("length", "content_filter"):
+        log.warning("llm stream stopped: %s", finish_reason)
+        return
+    try:
+        data = json.loads(_strip_fence("".join(parts)))
+    except Exception:
+        log.warning("llm stream returned invalid json")
+        return
+
+    validated = _validate_output(data, result, known)
+    if not validated:
+        return
+    sink["answer"], sink["sections"] = validated
+    log.info("llm stream ok model=%s in=%s out=%s", settings.llm_model,
+             usage.get("prompt_tokens"), usage.get("completion_tokens"))
+
+
+async def stream_polish(result: dict[str, Any],
+                        known: set[str] | None = None,
+                        sink: dict[str, Any] | None = None):
+    """流式：边收边产出 answer 增量；结束后把校验结果写进 sink。
+
+    与 harness 的 retry boundary 一致：**首个可见字符输出前**失败可安全重试一次，
+    已吐字则不再重试（否则前端会看到重复文本）。
+    """
+    sink = sink if sink is not None else {}
+    sink.clear()
+    if not settings.llm_enabled:
+        return
+
+    for attempt in range(2):
+        emitted = False
+        try:
+            async for chunk in _stream_once(result, known, sink):
+                emitted = True
+                yield chunk
+        except Exception as exc:  # 超时、断流
+            log.warning("llm stream attempt %s failed: %s", attempt + 1, exc)
+
+        if sink.get("answer"):
+            return
+        if emitted:
+            return           # 已展示部分文本，重试会导致重复
+        if attempt == 0:
+            log.info("llm stream retry before first token")
 
 
 def _strip_fence(text: str) -> str:

@@ -71,6 +71,14 @@ export function predictStream(
       const reader = resp.body.getReader()
       const decoder = new TextDecoder()
       let buffer = ''
+      let sawDone = false
+      const wrapped: PredictStreamOptions = {
+        ...handlers,
+        onDone: (p) => {
+          sawDone = true
+          handlers.onDone?.(p)
+        },
+      }
 
       for (;;) {
         const { done, value } = await reader.read()
@@ -88,8 +96,12 @@ export function predictStream(
           } catch {
             continue // 半包/心跳，忽略
           }
-          dispatch(payload, handlers)
+          dispatch(payload, wrapped)
         }
+      }
+      // 服务端异常或代理超时可能正常结束但没有 done：主动收尾，避免气泡卡住
+      if (!sawDone && !controller.signal.aborted) {
+        handlers.onError?.(new Error('连接中断，请重试'))
       }
     } catch (e: any) {
       if (e?.name !== 'AbortError') handlers.onError?.(e instanceof Error ? e : new Error(String(e)))

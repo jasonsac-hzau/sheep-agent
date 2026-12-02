@@ -17,6 +17,7 @@
 | 数据库 | ✅ 可用 | SQLite + WAL，Alembic 迁移基线已打版本 |
 | 部署 | ✅ 可用 | `start.bat` 一键启动，后端同源托管前端产物 |
 | CI | ✅ 已接入 | GitHub Actions：ruff + 分层守卫 + 引擎回归 + 空库迁移 + 前端构建 |
+| 流式 | ✅ 真增量 | 模型 token 直推，首字约 0.5s（deepseek-chat）/ 4–6s（flash）；校验失败回退模板 |
 | 幂等 | ✅ 已接入 | 保存病历带 `Idempotency-Key`，重复提交只落一条 |
 | 大模型 | ⚠️ 未启用 | 缺 API Key，当前为规则引擎输出 |
 | 评测集 | ⚠️ 未建 | 准确率暂无基线 |

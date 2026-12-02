@@ -39,6 +39,9 @@ jobs:
       - name: 引擎回归（对齐 + 计分 + 且或性质）
         run: python tests/test_parity.py
 
+      - name: 流式 JSON 提取器
+        run: python tests/test_stream_json.py
+
       - name: 分级回归（低分不判结论级）
         run: python tests/test_stage_rules.py
 

@@ -2,8 +2,8 @@
 """问诊路由：SSE 帧格式在这里，业务在 diagnosis_service。"""
 from __future__ import annotations
 
-import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator
 
 from fastapi import APIRouter
@@ -14,6 +14,7 @@ from ..schemas import PredictIn
 from ..services import diagnosis_service
 
 router = APIRouter(prefix="/v1/predict", tags=["predict"])
+log = logging.getLogger("app.predict")
 
 
 def _sse(payload: dict) -> str:
@@ -29,17 +30,22 @@ async def _trace_events(trace: list[dict]) -> AsyncIterator[str]:
         yield _sse({"type": "tool_call", "tool": step["action"]})
         yield _sse({"type": "tool_result", "tool": step["action"],
                     "summary": step.get("summary", "")})
-        await asyncio.sleep(0)
     yield _sse({"type": "thinking", "text": "生成结论…"})
     yield _sse({"type": "thinking_end"})
 
 
-async def _answer_events(answer: str) -> AsyncIterator[str]:
+async def _answer_events(events: AsyncIterator[dict]) -> AsyncIterator[str]:
+    """把 service 的 delta/done 转成 SSE 帧；delta 是模型真增量。"""
     yield _sse({"type": "answer_start"})
-    for i in range(0, len(answer), 14):
-        yield _sse({"type": "answer_delta", "text": answer[i:i + 14]})
-        await asyncio.sleep(0.012)
+    done: dict | None = None
+    async for event in events:
+        if event.get("type") == "done":
+            done = {k: v for k, v in event.items() if k != "type"}
+        else:
+            yield _sse({"type": "answer_delta", "text": event.get("text", "")})
     yield _sse({"type": "answer_end"})
+    if done:
+        yield _sse({"type": "done", **done})
 
 
 @router.post("/")
@@ -58,10 +64,22 @@ async def predict_stream(body: PredictIn, user: CurrentUser, db: DbSession):
         if redflag:
             yield _sse({"type": "notice",
                         "text": f"⚠️ 命中烈性病风险：{redflag['disease']}，已切换应急处置流程"})
-        payload = await diagnosis_service.complete(db, execution, body.text)
-        async for chunk in _answer_events(payload["answer"]):
-            yield chunk
-        yield _sse({"type": "done", **payload})
+        events = diagnosis_service.stream_complete(db, execution, body.text)
+        try:
+            async for chunk in _answer_events(events):
+                yield chunk
+        except Exception:  # 流中断也要给前端一个收尾，避免气泡一直转圈
+            log.exception("stream turn failed")
+            result = execution.result
+            yield _sse({"type": "answer_end"})
+            yield _sse({"type": "done",
+                        "answer": result["answer"],
+                        "impression": result["impression"],
+                        "sections": result["sections"],
+                        "model_status": "degraded",
+                        "model_hint": "生成中断",
+                        "redflag": result.get("redflag"),
+                        "stage": result["stage"]})
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache",
