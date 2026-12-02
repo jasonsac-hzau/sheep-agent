@@ -261,6 +261,8 @@ async def chat_tools(messages: list[dict[str, Any]], tools: list[dict[str, Any]]
     return {
         "content": msg.get("content") or "",
         "tool_calls": msg.get("tool_calls") or [],
+        # 规划阶段的思考：deepseek-flash 每次工具调用都会带 reasoning_content
+        "reasoning": msg.get("reasoning_content") or msg.get("reasoning") or "",
         "usage": data.get("usage") or {},
         "finish_reason": choice.get("finish_reason"),
     }

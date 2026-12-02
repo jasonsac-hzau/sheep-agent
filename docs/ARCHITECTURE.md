@@ -140,6 +140,8 @@ agent 路径的服务端顺序：
 思考过程渲染在 **assistant 气泡内**（`InlineThinking.vue`，参照 harness `ReasoningRow`）：
 运行中展开并显示“N 步 · 当前动作…”，结束后自动收起为“N 步 · 总耗时”，点击可再展开。
 每轮轨迹随 `turn.trace` 返回，刷新后每条 AI 消息各自还原自己的步骤，不再只有最后一轮。
+每次「模型规划」的推理（`reasoning_content`）按 `LLM_TRACE_REASONING` 裁剪后挂在对应步骤上，
+前端在该行下方以次要样式显示，能看出“为什么调这个工具”。
 
 ### 4.1 agent 的工具面
 

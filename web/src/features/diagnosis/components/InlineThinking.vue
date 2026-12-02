@@ -27,6 +27,9 @@
               </span>
             </div>
             <div v-if="s.reason" class="tl-reason">{{ s.reason }}</div>
+            <div v-if="s.reasoning" class="tl-think" :title="s.reasoning">
+              {{ s.reasoning }}
+            </div>
             <div v-if="s.tool" class="tl-tool">
               <span class="tool-name">{{ s.tool }}</span>
               <span v-if="s.args" class="tool-args">{{ s.args }}</span>
@@ -238,6 +241,19 @@ watch(
   margin-left: auto;
   font-size: 11px;
   color: var(--text-faint);
+}
+
+.tl-think {
+  margin-top: 2px;
+  padding-left: 6px;
+  border-left: 2px solid var(--border);
+  font-size: 11px;
+  color: var(--text-faint);
+  line-height: 1.55;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .tl-reason {

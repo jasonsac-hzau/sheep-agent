@@ -72,6 +72,7 @@ cd ..\backend
 | `OPEN_STAGE` | `true` | `true`=登录即可用专家台；生产必须 `false` |
 | `LLM_BASE_URL` | `https://api.deepseek.com/v1` | 任意 OpenAI 兼容地址 |
 | `LLM_API_KEY` | 空 | 留空 = 纯规则模式，功能不受影响 |
+| `LLM_TRACE_REASONING` | `summary` | 规划推理的留存：`full` 原文(≤400 字) / `summary` 首行 / `off` 不保存 |
 | `LLM_MODEL` | `deepseek-chat` | 随服务商调整。建议用**非思考模型**：flash/reasoner 类会先产出推理，首字延迟高 5–10 倍 |
 | `LLM_TIMEOUT` | `8` | 超时即降级模板，不阻塞响应 |
 | `KB_DIR` | `sheep_d/final_csv` | 图谱目录，一般不用改 |

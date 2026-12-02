@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     llm_timeout: float = 15.0
     llm_agent: bool = True
     llm_agent_max_steps: int = 20
+    # 规划推理的留存方式：full=原文(截断 400 字) / summary=首行 / off=不保存
+    llm_trace_reasoning: str = "summary"
     llm_max_tokens: int = 1600
 
     # 服务

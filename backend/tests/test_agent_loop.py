@@ -75,6 +75,7 @@ def make_fake(script: list):
                         "function": {"name": c["name"],
                                      "arguments": __import__("json").dumps(c["args"], ensure_ascii=False)}})
         return {"content": "", "tool_calls": out, "usage": {"total_tokens": 100},
+                "reasoning": f"第 {idx + 1} 步：先看状态再决定",
                 "finish_reason": "tool_calls"}
 
     return fake
@@ -113,6 +114,9 @@ def main() -> int:
     ok(len(ctx.result["trace"]) >= 6, f"trace 记录完整（{len(ctx.result['trace'])} 步）")
     ok(any(e["type"] == "tool_call" for e in events), "SSE 有 tool_call")
     ok(any(e["type"] == "step_end" for e in events), "SSE 有 step_end")
+    thinks = [e for e in events if e["type"] == "step_thinking"]
+    ok(bool(thinks) and thinks[0]["text"], "SSE 有 step_thinking 且带文本")
+    ok(any(s.get("reasoning") for s in ctx.result["trace"]), "推理写入 trace")
 
     print("\n[工具报错后自愈]")
 

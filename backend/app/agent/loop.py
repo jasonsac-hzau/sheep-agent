@@ -33,6 +33,18 @@ TOOL_REASON = {
 Push = Callable[..., int]
 
 
+def shape_reasoning(text: str) -> str:
+    """按配置裁剪规划推理：summary 取首行，full 截断 400 字，off 丢弃。"""
+    mode = (settings.llm_trace_reasoning or "summary").lower()
+    text = (text or "").strip()
+    if mode == "off" or not text:
+        return ""
+    if mode == "full":
+        return text[:400]
+    first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+    return first[:80]
+
+
 def _case_message(ctx: ToolContext, text: str) -> str:
     names = lambda xs: "、".join(xs) if xs else "无"  # noqa: E731
     return (
@@ -167,6 +179,10 @@ async def agent_stream(ctx: ToolContext, text: str) -> AsyncIterator[dict]:
         cost = (time.perf_counter() - t0) * 1000
         calls = resp["tool_calls"]
         usage = resp.get("usage") or {}
+        thought = shape_reasoning(resp.get("reasoning") or "")
+        if thought:
+            trace[-1]["reasoning"] = thought
+            yield {"type": "step_thinking", "step": step, "text": thought}
 
         if not calls:
             trace[-1].update({

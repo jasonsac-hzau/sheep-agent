@@ -24,6 +24,8 @@ export interface ThinkingStep {
   tool?: string
   /** 工具入参摘要 */
   args?: string
+  /** 该步的模型思考（规划阶段，按配置裁剪） */
+  reasoning?: string
   status?: 'running' | 'ok' | 'error'
 }
 
@@ -36,6 +38,7 @@ export interface StreamHandlers {
   onAnswerDelta?: (text: string) => void
   onAnswerEnd?: () => void
   onStepStart?: (p: any) => void
+  onStepThinking?: (p: any) => void
   onStepEnd?: (p: any) => void
   onAction?: (p: any) => void
   onToolCall?: (p: any) => void
@@ -146,6 +149,9 @@ function dispatch(payload: any, h: PredictStreamOptions) {
       break
     case 'step_start':
       h.onStepStart?.(payload)
+      break
+    case 'step_thinking':
+      h.onStepThinking?.(payload)
       break
     case 'step_end':
       h.onStepEnd?.(payload)

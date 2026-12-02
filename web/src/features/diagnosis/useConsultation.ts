@@ -283,6 +283,10 @@ export function useConsultation() {
           last.status = p.ok === false ? 'error' : 'ok'
         }
       },
+      onStepThinking: (p) => {
+        const target = stepsOf(idx).find((s) => s.step === p.step)
+        if (target) target.reasoning = p.text || ''
+      },
       onStepEnd: (p) => {
         const target = stepsOf(idx).find((s) => s.step === p.step)
         if (target) {
