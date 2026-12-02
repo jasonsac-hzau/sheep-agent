@@ -1,7 +1,7 @@
 # 项目架构
 
 > 适用版本：v1.0（2026-12-01）｜ 代码位置：`backend/`、`web/`
-> 配套：[工程规范](工程规范.md)、[技术栈](技术栈.md)、[部署流程](部署流程.md)
+> 配套：[工程规范](ENGINEERING_STANDARDS.md)、[技术栈](TECH_STACK.md)、[部署流程](DEPLOYMENT.md)
 
 ---
 

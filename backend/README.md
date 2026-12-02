@@ -37,7 +37,7 @@ cd backend
 | `scripts/check_rules.py` | 代码守卫：分层、行数、裸异常、硬编码 |
 | `tests/test_parity.py` | 引擎回归：对齐 + 5,463 个(组,病)计分比对 + 性质断言 |
 
-分层与代码规范见 `docs/工程规范.md`。
+分层与代码规范见 `docs/ENGINEERING_STANDARDS.md`。
 
 ## 回归
 

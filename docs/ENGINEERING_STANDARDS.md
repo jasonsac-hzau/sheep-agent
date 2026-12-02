@@ -170,3 +170,14 @@ models/ + db/
 | 分布式限流 | 多实例失效 | 换 Redis 令牌桶，接口不变 |
 | OpenAPI 契约测试 | 前后端字段漂移 | 快照比对 |
 | 覆盖率门槛 | 无量化 | pytest-cov ≥ 70% |
+
+---
+
+## 12. 文档规范
+
+- `docs/` 下的技术文档统一使用**大写英文文件名**，下划线分词：`ARCHITECTURE.md`、`TECH_STACK.md`、`DEPLOYMENT.md`、`ENGINEERING_STANDARDS.md`。
+- 标题与正文保持中文；文件名只做规范化，不翻译内容。
+- 新文档必须同时更新 `README.md` 的文档索引，避免"文件存在但没人找得到"。
+- 跨文档引用用相对路径（同目录直接写文件名），禁止写死绝对路径。
+- 参考外部实现统一放 `docs/REFERENCE_SOURCE.md`：注明仓库、提交号、文件路径、许可证，单段摘录不超过 80 行。
+- 历史归档目录（`sheep_d/_archive`、`sheep_d/docs`）保持原名，不做追溯改名，避免破坏既有引用。

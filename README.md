@@ -24,7 +24,7 @@
 | 病理检验 | ⚠️ 无后端 | 前端页面已如实提示不保存 |
 | 影像上传 | ⚠️ 未接通 | 后端支持，前端保存病历未带文件 |
 
-详细差距与优先级见 [`docs/项目架构.md`](docs/项目架构.md) 第 8 节。
+详细差距与优先级见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) 第 8 节。
 
 ---
 
@@ -116,10 +116,11 @@ sheep-agent/
 
 | 文档 | 内容 |
 |---|---|
-| [`docs/项目架构.md`](docs/项目架构.md) | 分层、模块职责、问诊时序、数据模型、设计决策、扩展点 |
-| [`docs/技术栈.md`](docs/技术栈.md) | 版本清单、选型理由、明确不采用的方案 |
-| [`docs/部署流程.md`](docs/部署流程.md) | 安装、配置、启动、迁移、验收清单、故障排查、上线红线 |
-| [`docs/工程规范.md`](docs/工程规范.md) | 分层规则、错误码、行数上限、评审清单、代码守卫 |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | 分层、模块职责、问诊时序、数据模型、设计决策、扩展点 |
+| [`docs/TECH_STACK.md`](docs/TECH_STACK.md) | 版本清单、选型理由、明确不采用的方案 |
+| [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) | 安装、配置、启动、迁移、验收清单、故障排查、上线红线 |
+| [`docs/ENGINEERING_STANDARDS.md`](docs/ENGINEERING_STANDARDS.md) | 分层规则、错误码、行数上限、评审清单、代码守卫 |
+| [`docs/REFERENCE_SOURCE.md`](docs/REFERENCE_SOURCE.md) | 参考过的开源实现摘录：SSE 解析、增量翻译、空闲超时、重试边界 |
 | [`sheep_d/docs/技术选型决策.md`](sheep_d/docs/技术选型决策.md) | 选型决策记录与实施中修掉的问题 |
 | [`sheep_d/docs/智能体接入方案.md`](sheep_d/docs/智能体接入方案.md) | 图谱如何接智能体（对齐/检索/追问/关系利用） |
 | [`sheep_d/docs/LLM智能体项目方案.md`](sheep_d/docs/LLM智能体项目方案.md) | 9 个工具、效率设计、评测口径 |
@@ -130,7 +131,7 @@ sheep-agent/
 ## 技术栈一览
 
 后端 FastAPI + SQLAlchemy + SQLite(WAL) ｜ 前端 Vue 3 + Vite + Naive UI ｜ 图谱 CSV + 进程内存 ｜ LLM 走 OpenAI 兼容协议（可缺省）。
-完整版本与理由见 [`docs/技术栈.md`](docs/技术栈.md)。
+完整版本与理由见 [`docs/TECH_STACK.md`](docs/TECH_STACK.md)。
 
 ---
 
