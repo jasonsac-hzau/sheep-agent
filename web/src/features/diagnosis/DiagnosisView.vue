@@ -66,7 +66,7 @@
           @send="onSend"
           @pick="onPick"
           @start="formRef?.open()"
-          @toggle-thinking="thinkingOpen = !thinkingOpen"
+          @toggle-thinking="onToggleThinking"
         />
       </div>
 
@@ -77,7 +77,8 @@
 
     <SessionForm ref="formRef" :setup="setup" @save="onSetupSave" />
     <ThinkingDrawer
-      v-model:show="thinkingOpen"
+      :show="thinkingOpen"
+      @update:show="onThinkingShow"
       :steps="traceSteps"
       :thinking="thinking"
       :reasoning="reasoning"
@@ -103,6 +104,8 @@ const dialog = useDialog()
 const formRef = ref<InstanceType<typeof SessionForm> | null>(null)
 const chatRef = ref<InstanceType<typeof ChatStream> | null>(null)
 const thinkingOpen = ref(false)
+// 默认展开：每轮提问自动打开；用户手动收起后不再自动弹出
+const thinkingAuto = ref(true)
 
 const {
   setup,
@@ -137,7 +140,18 @@ function onSetupSave(next: any) {
 }
 
 function onSend(text: string) {
+  if (thinkingAuto.value) thinkingOpen.value = true
   send(text)
+}
+
+function onToggleThinking() {
+  thinkingOpen.value = !thinkingOpen.value
+  if (!thinkingOpen.value) thinkingAuto.value = false
+}
+
+function onThinkingShow(show: boolean) {
+  thinkingOpen.value = show
+  if (!show) thinkingAuto.value = false
 }
 
 /** 点击「待补充」chip 或空态示例：填进输入框，让用户自己确认后再发 */
@@ -152,6 +166,7 @@ async function onRebuild() {
     positiveText: '重建',
     negativeText: '取消',
     onPositiveClick: async () => {
+      thinkingAuto.value = true
       await rebuild()
     },
   })
