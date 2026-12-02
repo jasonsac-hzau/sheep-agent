@@ -26,7 +26,6 @@
                 {{ fmt(s.duration_ms) }}
               </span>
             </div>
-            <div v-if="s.reason" class="tl-reason">{{ s.reason }}</div>
             <div v-if="s.reasoning" class="tl-think" :title="s.reasoning">
               {{ s.reasoning }}
             </div>
@@ -62,7 +61,7 @@ const props = defineProps<{
   collapsed: boolean
 }>()
 
-defineEmits<{ toggle: [] }>()
+const emit = defineEmits<{ toggle: []; collapse: [] }>()
 
 const ACTION_LABEL: Record<string, string> = {
   parse_case: '解析病例',
@@ -120,6 +119,14 @@ function fmt(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)}ms`
   return `${(ms / 1000).toFixed(1)}s`
 }
+
+// 思考结束即收起：不依赖调用方是否记得置 collapsed
+watch(
+  () => props.live,
+  (now, before) => {
+    if (before && !now) emit('collapse')
+  },
+)
 
 // 推理原文跟随滚动，只在运行中生效
 watch(
@@ -254,13 +261,6 @@ watch(
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
-}
-
-.tl-reason {
-  margin-top: 1px;
-  font-size: 11px;
-  color: var(--text-muted);
-  line-height: 1.55;
 }
 
 .tl-tool {

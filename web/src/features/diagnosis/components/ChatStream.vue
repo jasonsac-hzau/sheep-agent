@@ -15,6 +15,7 @@
               :live="!!m.live"
               :collapsed="!!m.collapsed"
               @toggle="toggleThinking(i)"
+              @collapse="collapseThinking(i)"
             />
             <div :class="['bubble', m.role]">
               <MarkdownView v-if="m.role === 'ai' && m.text" :text="m.text" />
@@ -127,6 +128,12 @@ const listRef = ref<HTMLElement | null>(null)
 function toggleThinking(index: number) {
   const m = props.messages[index]
   if (m) m.collapsed = !m.collapsed
+}
+
+/** 思考结束：无条件收起，只留一行摘要 */
+function collapseThinking(index: number) {
+  const m = props.messages[index]
+  if (m) m.collapsed = true
 }
 
 function onKeydown(e: KeyboardEvent) {
