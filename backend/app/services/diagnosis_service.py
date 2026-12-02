@@ -1,10 +1,14 @@
 # -*- coding: utf-8 -*-
 """诊断用例：一轮问诊的完整生命周期。
 
-路由只负责 SSE 帧格式；这里的 begin / complete / stream_complete 才是业务。
+两条路径共用同一套结果结构与持久化：
+  - agent：模型调度工具（解析 → 整合 → 决策），失败自动回退；
+  - rules：原状态机，作为兜底与 LLM_AGENT=off 的默认路径。
+路由只负责 SSE 帧格式，这里只产出业务事件。
 """
 from __future__ import annotations
 
+import copy
 import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -12,6 +16,8 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
+from ..agent.loop import agent_stream
+from ..agent.tools import ToolContext
 from ..config import settings
 from ..core.enums import ModelStatus
 from ..diagnosis import pipeline
@@ -24,29 +30,56 @@ from .consultation_service import get_owned
 
 
 @dataclass
-class TurnExecution:
+class TurnPlan:
     session: Consultation
-    result: dict[str, Any]
+    text: str
+    slots: dict[str, Any]
+    state: dict[str, Any]
+    rule_result: dict[str, Any]
+    use_agent: bool
 
 
-def begin(db: Session, user: User, session_id: int, text: str) -> TurnExecution:
-    """同步跑完图谱（毫秒级），把结果留在内存里等 SSE 逐条推。"""
+def prepare(db: Session, user: User, session_id: int, text: str) -> TurnPlan:
+    """先跑一遍规则引擎（毫秒级）：既是红旗门禁，也是模型失败时的兜底结果。"""
     session = get_owned(db, user, session_id)
     slots = loads(session.slots_json, {}) or {}
     state = loads(session.state_json, {}) or pipeline.new_state()
-    result = pipeline.run(get_kb(), text, slots, state, session.run_mode)
-    session.state_json = dumps(result["state"])
-    session.turn_count = int(result["state"].get("turn") or session.turn_count)
-    session.stage = int(result["stage"])
+    rule_result = pipeline.run_rules(get_kb(), text, slots, copy.deepcopy(state), session.run_mode)
     if session.status == "ended":
         session.status = "active"
-    return TurnExecution(session=session, result=result)
+    use_agent = bool(settings.llm_agent and settings.llm_enabled
+                     and not rule_result.get("redflag"))
+    return TurnPlan(session=session, text=text, slots=slots, state=state,
+                    rule_result=rule_result, use_agent=use_agent)
+
+
+def new_context(plan: TurnPlan) -> ToolContext:
+    return ToolContext(kb=get_kb(), slots=plan.slots, state=plan.state, texts=[],
+                       run_mode=plan.session.run_mode)
+
+
+def fallback(plan: TurnPlan, reason: str) -> dict[str, Any]:
+    """模型侧失败：沿用规则结果，并在 trace 里留痕，前端可见。"""
+    result = plan.rule_result
+    result["trace"].append({
+        "step": len(result["trace"]) + 1, "action": "agent_fallback", "reason": "模型调度未完成",
+        "summary": reason[:120], "source": "rule", "ts_ms": 0, "duration_ms": 0,
+        "status": "error",
+    })
+    return result
+
+
+def _sync(session: Consultation, result: dict[str, Any]) -> None:
+    session.state_json = dumps(result["state"])
+    session.turn_count = int(result["state"].get("turn") or session.turn_count)
+    session.stage = int(result.get("stage") or 0)
 
 
 def _persist(db: Session, session: Consultation, text: str, result: dict[str, Any],
              answer: str, sections: dict[str, str],
              status: ModelStatus, hint: str) -> dict[str, Any]:
     """落轮次并返回 done 载荷；流式与非流式共用。"""
+    _sync(session, result)
     repo.add_turn(db, Turn(
         session_id=session.id, turn_no=session.turn_count, user_text=text, ai_text=answer,
         sections_json=dumps(sections), impression_json=dumps(result["impression"]),
@@ -64,44 +97,28 @@ def _persist(db: Session, session: Consultation, text: str, result: dict[str, An
     }
 
 
-async def complete(db: Session, execution: TurnExecution, text: str) -> dict[str, Any]:
-    """非流式入口：等模型返回完整结果再落库。"""
-    result = execution.result
-    session = execution.session
-    # 烈性病：话术必须逐字可控，禁止模型改写（实测会把"指向小反刍兽疫"弱化成"没有匹配"）
-    polished = None if result.get("redflag") else await polish(
-        result, known=set(get_kb().disease_groups))
-    if polished:
-        answer, sections = polished
-        status, hint = ModelStatus.OK, ""
-    elif result.get("redflag"):
-        answer, sections = result["answer"], result["sections"]
-        status, hint = ModelStatus.OK, ""
-    else:
-        answer, sections = result["answer"], result["sections"]
-        status = ModelStatus.DEGRADED if settings.llm_enabled else ModelStatus.RULE
-        hint = "模型超时或返回异常" if settings.llm_enabled else "未配置大模型"
-    return _persist(db, session, text, result, answer, sections, status, hint)
+def _record_llm_step(result: dict[str, Any], cost_ms: float, ok: bool, length: int) -> None:
+    last_ts = result["trace"][-1]["ts_ms"] if result["trace"] else 0
+    result["trace"].append({
+        "step": len(result["trace"]) + 1, "action": "llm_polish",
+        "reason": "把结构化结论转成养殖户能听懂的话",
+        "summary": f"输出 {length} 字" if ok else "回退模板",
+        "source": "llm", "ts_ms": last_ts, "duration_ms": cost_ms,
+    })
 
 
-async def stream_complete(db: Session, execution: TurnExecution,
-                          text: str) -> AsyncIterator[dict[str, Any]]:
-    """流式入口：先吐 answer 增量，最后吐 done 载荷。
+async def stream_answer(db: Session, plan: TurnPlan,
+                        result: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+    """answer_start 之后：先吐增量，最后吐 done。校验失败时 done 会整体覆盖。"""
+    session = plan.session
+    text = plan.text
 
-    校验失败时已吐出的文本无法撤回，done 里的 answer 会被前端整体覆盖成模板。
-    """
-    result = execution.result
-    session = execution.session
-
-    # 红旗与未配置模型：模板话术直接分片，不走网络
     if result.get("redflag") or not settings.llm_enabled:
         answer = result["answer"] or ""
         for i in range(0, len(answer), 24):
             yield {"type": "delta", "text": answer[i:i + 24]}
-        if result.get("redflag"):
-            status, hint = ModelStatus.OK, ""
-        else:
-            status, hint = ModelStatus.RULE, "未配置大模型"
+        status, hint = (ModelStatus.OK, "") if result.get("redflag") else (
+            ModelStatus.RULE, "未配置大模型")
         yield {"type": "done", **_persist(db, session, text, result, answer,
                                           result["sections"], status, hint)}
         return
@@ -112,19 +129,12 @@ async def stream_complete(db: Session, execution: TurnExecution,
         yield {"type": "thinking" if kind == "thinking" else "delta", "text": chunk}
     cost = round((time.perf_counter() - started) * 1000)
 
-    answer_ok = bool(sink.get("answer"))
-    answer = sink["answer"] if answer_ok else result["answer"]
-    sections = sink["sections"] if answer_ok else result["sections"]
-    # 把模型调用也写进 trace，刷新后仍能看到这段耗时
-    last_ts = result["trace"][-1]["ts_ms"] if result["trace"] else 0
-    result["trace"].append({
-        "step": len(result["trace"]) + 1, "action": "llm_polish",
-        "reason": "把结构化结论转成养殖户能听懂的话",
-        "summary": f"输出 {len(answer)} 字" if answer_ok else "回退模板",
-        "source": "llm", "ts_ms": last_ts, "duration_ms": cost,
-    })
+    ok = bool(sink.get("answer"))
+    answer = sink["answer"] if ok else result["answer"]
+    sections = sink["sections"] if ok else result["sections"]
+    _record_llm_step(result, cost, ok, len(answer))
 
-    if answer_ok:
+    if ok:
         payload = _persist(db, session, text, result, answer, sections, ModelStatus.OK, "")
     else:
         payload = _persist(db, session, text, result, answer, sections,
@@ -132,5 +142,38 @@ async def stream_complete(db: Session, execution: TurnExecution,
     yield {"type": "done", **payload}
 
 
+async def answer_once(db: Session, plan: TurnPlan, result: dict[str, Any]) -> dict[str, Any]:
+    """非流式：红旗与无模型直接落库，其余等模型完整返回。"""
+    session, text = plan.session, plan.text
+    if result.get("redflag") or not settings.llm_enabled:
+        status = ModelStatus.OK if result.get("redflag") else ModelStatus.RULE
+        hint = "" if result.get("redflag") else "未配置大模型"
+        return _persist(db, session, text, result, result["answer"], result["sections"],
+                        status, hint)
+
+    started = time.perf_counter()
+    polished = await polish(result, known=set(get_kb().disease_groups))
+    cost = round((time.perf_counter() - started) * 1000)
+    if polished:
+        answer, sections = polished
+        _record_llm_step(result, cost, True, len(answer))
+        return _persist(db, session, text, result, answer, sections, ModelStatus.OK, "")
+    _record_llm_step(result, cost, False, len(result["answer"]))
+    return _persist(db, session, text, result, result["answer"], result["sections"],
+                    ModelStatus.DEGRADED, "模型超时或输出未通过校验")
+
+
+async def drain_agent(plan: TurnPlan) -> dict[str, Any]:
+    """跑完整个工具循环（丢弃事件用），失败回退规则。"""
+    ctx = new_context(plan)
+    async for _ in agent_stream(ctx, plan.text):
+        pass
+    if ctx.result:
+        return ctx.result
+    return fallback(plan, ctx.error or "模型未给出结论")
+
+
 async def run_once(db: Session, user: User, session_id: int, text: str) -> dict[str, Any]:
-    return await complete(db, begin(db, user, session_id, text), text)
+    plan = prepare(db, user, session_id, text)
+    result = await drain_agent(plan) if plan.use_agent else plan.rule_result
+    return await answer_once(db, plan, result)

@@ -22,6 +22,8 @@ export interface ThinkingStep {
   duration_ms?: number
   /** 关联工具名 */
   tool?: string
+  /** 工具入参摘要 */
+  args?: string
   status?: 'running' | 'ok' | 'error'
 }
 

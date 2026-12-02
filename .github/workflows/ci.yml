@@ -51,6 +51,12 @@ jobs:
       - name: 静态托管路径守卫（目录穿越）
         run: python tests/test_static.py
 
+      - name: Agent 工具契约
+        run: python tests/test_agent_tools.py
+
+      - name: Agent 循环（假模型，不联网）
+        run: python tests/test_agent_loop.py
+
       - name: 迁移可在空库执行
         env:
           DB_URL: sqlite:///./data/ci.db

@@ -37,6 +37,7 @@
                 <div v-if="s.reason" class="tl-reason">{{ s.reason }}</div>
                 <div v-if="s.tool" class="tl-tool">
                   <span class="tool-name">{{ s.tool }}</span>
+                  <span v-if="s.args" class="tool-args">{{ s.args }}</span>
                   <span v-if="s.summary" class="tool-sum">· {{ s.summary }}</span>
                 </div>
                 <div v-else-if="s.summary" class="tl-tool">↳ {{ s.summary }}</div>
@@ -92,6 +93,16 @@ const ACTION_LABEL: Record<string, string> = {
   finalize: '生成结论',
   get_profile: '读取疾病画像',
   llm_polish: '模型润色',
+  llm_plan: '模型规划',
+  align_symptoms: '解析原话',
+  search_nodes: '检索图谱节点',
+  confirm_findings: '写入病例',
+  get_state: '汇总状态',
+  list_groups: '路由候选组',
+  score_candidates: '候选计分',
+  suggest_questions: '选择追问',
+  submit_turn: '提交分级',
+  agent_fallback: '回退规则引擎',
 }
 
 const SOURCE_LABEL: Record<string, string> = {
@@ -227,6 +238,14 @@ watch(() => props.show, (open) => open && scrollToBottom())
   font-size: var(--text-xs);
   color: var(--text-muted);
   line-height: 1.6;
+}
+
+.tool-args {
+  margin-left: 6px;
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  color: var(--muted-foreground);
+  opacity: 0.85;
 }
 
 .tl-tool {

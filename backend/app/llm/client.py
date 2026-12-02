@@ -21,6 +21,10 @@ from .stream_json import AnswerExtractor
 
 log = logging.getLogger("llm")
 
+
+class LLMError(RuntimeError):
+    """模型调用失败（网络、HTTP 错误、未配置）。由上层决定是否兜底。"""
+
 SYSTEM = """你是羊病接诊医生的语言层助手。你只负责把结构化诊断结果说成养殖户能听懂的话。
 
 规则：
@@ -222,6 +226,42 @@ async def stream_polish(result: dict[str, Any],
             return           # 已展示部分文本，重试会导致重复
         if attempt == 0:
             log.info("llm stream retry before first token")
+
+
+async def chat_tools(messages: list[dict[str, Any]], tools: list[dict[str, Any]], *,
+                     temperature: float = 0.2,
+                     max_tokens: int | None = None) -> dict[str, Any]:
+    """OpenAI tools 协议调用（非流式）。返回 content / tool_calls / usage / finish_reason。"""
+    if not settings.llm_enabled:
+        raise LLMError("未配置大模型")
+    body = {
+        "model": settings.llm_model,
+        "messages": messages,
+        "tools": tools,
+        "tool_choice": "auto",
+        "temperature": temperature,
+        "max_tokens": max_tokens or settings.llm_max_tokens,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=settings.llm_timeout) as client:
+            resp = await client.post(
+                settings.llm_base_url.rstrip("/") + "/chat/completions",
+                headers={"Authorization": f"Bearer {settings.llm_api_key}"},
+                json=body,
+            )
+    except Exception as exc:  # 网络、超时
+        raise LLMError(f"请求失败：{exc}") from exc
+    if resp.status_code >= 400:
+        raise LLMError(f"HTTP {resp.status_code}：{resp.text[:160]}")
+    data = resp.json()
+    choice = (data.get("choices") or [{}])[0]
+    msg = choice.get("message") or {}
+    return {
+        "content": msg.get("content") or "",
+        "tool_calls": msg.get("tool_calls") or [],
+        "usage": data.get("usage") or {},
+        "finish_reason": choice.get("finish_reason"),
+    }
 
 
 def _strip_fence(text: str) -> str:

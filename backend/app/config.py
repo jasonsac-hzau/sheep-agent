@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     llm_api_key: str = ""
     llm_model: str = "deepseek-chat"
     llm_timeout: float = 15.0
+    llm_agent: bool = True
+    llm_agent_max_steps: int = 20
     llm_max_tokens: int = 1600
 
     # 服务

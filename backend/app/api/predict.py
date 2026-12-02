@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""问诊路由：SSE 帧格式与步骤编排在这里，业务在 diagnosis_service。"""
+"""问诊路由：SSE 帧格式与步骤编排在这里，业务在 diagnosis_service。
+
+agent 路径的步骤是边跑边推的；rules 路径沿用一次性推 trace 的方式。
+"""
 from __future__ import annotations
 
 import json
@@ -10,6 +13,7 @@ from collections.abc import AsyncIterator
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 
+from ..agent.loop import agent_stream
 from ..config import settings
 from ..core.guards import CurrentUser, DbSession
 from ..schemas import PredictIn
@@ -24,10 +28,10 @@ def _sse(payload: dict) -> str:
 
 
 def _step_duration(trace: list[dict], index: int) -> float:
-    """当前步骤耗时 = 下一步时间戳 - 本步时间戳；最后一步记 0。"""
+    """当前步骤耗时 = 下一步时间戳 - 本步时间戳；最后一步用自带的 duration_ms。"""
     if index + 1 < len(trace):
         return round(max(0.0, trace[index + 1].get("ts_ms", 0) - trace[index].get("ts_ms", 0)), 2)
-    return 0.0
+    return round(float(trace[index].get("duration_ms") or 0), 2)
 
 
 async def _trace_events(trace: list[dict]) -> AsyncIterator[str]:
@@ -53,21 +57,33 @@ async def predict(body: PredictIn, user: CurrentUser, db: DbSession):
 
 @router.post("/stream")
 async def predict_stream(body: PredictIn, user: CurrentUser, db: DbSession):
-    execution = diagnosis_service.begin(db, user, body.session_id, body.text)
+    plan = diagnosis_service.prepare(db, user, body.session_id, body.text)
 
     async def gen() -> AsyncIterator[str]:
-        trace = execution.result["trace"]
-        async for chunk in _trace_events(trace):
-            yield chunk
+        result = plan.rule_result
 
-        redflag = execution.result.get("redflag")
+        if plan.use_agent:
+            ctx = diagnosis_service.new_context(plan)
+            async for ev in agent_stream(ctx, plan.text):
+                yield _sse(ev)
+            if ctx.result:
+                result = ctx.result
+            else:
+                reason = ctx.error or "模型未给出结论"
+                yield _sse({"type": "notice", "text": f"模型调度未完成（{reason}），已回退规则引擎"})
+                result = diagnosis_service.fallback(plan, reason)
+        else:
+            async for chunk in _trace_events(plan.rule_result["trace"]):
+                yield chunk
+
+        redflag = result.get("redflag")
         if redflag:
             yield _sse({"type": "notice",
                         "text": f"⚠️ 命中烈性病风险：{redflag['disease']}，已切换应急处置流程"})
 
-        # 模型调用单独作为一步，让用户看到这段真实耗时
+        # 模型表达单独作为一步，让用户看到这段真实耗时
         use_llm = not redflag and settings.llm_enabled
-        llm_step = len(trace) + 1
+        llm_step = len(result["trace"]) + 1
         llm_started = None
         if use_llm:
             llm_started = time.perf_counter()
@@ -80,7 +96,7 @@ async def predict_stream(body: PredictIn, user: CurrentUser, db: DbSession):
         done: dict | None = None
         emitted = 0
         try:
-            async for event in diagnosis_service.stream_complete(db, execution, body.text):
+            async for event in diagnosis_service.stream_answer(db, plan, result):
                 if event.get("type") == "done":
                     done = event
                 elif event.get("type") == "thinking":
@@ -90,7 +106,6 @@ async def predict_stream(body: PredictIn, user: CurrentUser, db: DbSession):
                     yield _sse({"type": "answer_delta", "text": event.get("text", "")})
         except Exception:  # 流中断也要给前端一个收尾，避免气泡一直转圈
             log.exception("stream turn failed")
-            result = execution.result
             done = {"type": "done", "answer": result["answer"],
                     "impression": result["impression"], "sections": result["sections"],
                     "model_status": "degraded", "model_hint": "生成中断",

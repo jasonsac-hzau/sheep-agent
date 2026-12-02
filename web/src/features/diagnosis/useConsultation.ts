@@ -268,6 +268,7 @@ export function useConsultation() {
         const last = [...list].reverse().find((s) => s.action === p.tool)
         if (last) {
           last.tool = p.tool
+          last.args = p.args || ''
           last.summary = '调用中…'
           last.status = 'running'
         }
@@ -278,7 +279,7 @@ export function useConsultation() {
         const last = [...list].reverse().find((s) => s.action === p.tool)
         if (last) {
           last.summary = p.summary
-          last.status = 'ok'
+          last.status = p.ok === false ? 'error' : 'ok'
         }
         traceSteps.value = list
       },

@@ -74,6 +74,13 @@ def build_sections(result: dict[str, Any]) -> dict[str, str]:
             lines += ["", "**人员防护**"] + [f"- {p}" for p in redflag["protect"]]
         sections["redflag"] = "\n".join(lines)
 
+    if not ranked and redflag:
+        sections["conclusion"] = (
+            "按烈性病流程处置，先隔离、送检、上报 12316；不要按普通病治疗。"
+        )
+        sections["prognosis"] = "需待实验室确诊，暂不评估预后。"
+        return sections
+
     if not ranked:
         sections["conclusion"] = (
             "图谱内没有足够匹配的疾病。可能超出当前 86 个病的覆盖范围，"

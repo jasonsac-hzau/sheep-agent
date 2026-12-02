@@ -181,3 +181,20 @@ models/ + db/
 - 跨文档引用用相对路径（同目录直接写文件名），禁止写死绝对路径。
 - 参考外部实现统一放 `docs/REFERENCE_SOURCE.md`：注明仓库、提交号、文件路径、许可证，单段摘录不超过 80 行。
 - 历史归档目录（`sheep_d/_archive`、`sheep_d/docs`）保持原名，不做追溯改名，避免破坏既有引用。
+
+---
+
+## 13. Agent 与工具层（`app/agent/`）
+
+- **工具只做搬运**：工具是引擎能力的薄封装，不得在工具内部写业务判断或分数修正。
+- **分数唯一来源**：分数、分级、追问增益只能来自 `KB.rank` / `discriminate.build`；
+  `submit_turn` 不接受任何数字参数。
+- **写操作唯一**：只有 `confirm_findings` 改状态，且节点 ID 必须存在于图谱，
+  非法 ID 一律返回错误让模型纠正，不静默丢弃。
+- **红旗不可协商**：规则前置判定命中即终止，模型无权推翻；`submit_turn` 在红旗态强制 `stage=2`。
+- **必须可降级**：`LLM_AGENT=off` 或模型故障时，行为必须与 `pipeline.run_rules` 完全一致；
+  这是上线红线，任何 agent 改动都要验证降级路径。
+- **一步一痕**：每次模型调用与每次工具调用都要落 trace（`action/summary/duration_ms/status`），
+  便于前端展示与事后审计。
+- **新增工具三件套**：`schemas.py` 的 JSON Schema + `tools.py` 的实现 + `tests/test_agent_tools.py`
+  的契约用例，缺一不予合并。

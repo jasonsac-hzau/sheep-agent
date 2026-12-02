@@ -120,24 +120,43 @@ web/src/
    └─ 前端渲染：左对话 + 右结论（三档进度 + 候选病 + 八段式）
 ```
 
-**服务端在 `done` 之前完成的事**：
+**两条链路，同一个结果结构**：
 
-1. `begin()` 同步跑完图谱（毫秒级），结果留在内存；
-2. 路由层按 trace 逐条推 `step_start/tool_call/tool_result`；
-3. `complete()` 调 LLM 润色（可选，≤8s，失败降级模板）；
-4. 落 `turns` 表（含 sections / impression / trace），更新会话 `stage/turn_count/state`。
+| 链路 | 触发条件 | 说明 |
+|---|---|---|
+| agent | `LLM_AGENT=true` 且有 key 且未命中红旗 | 模型调度 9 个工具完成解析/整合/决策 |
+| rules | 其余情况（含模型失败回退） | 原状态机 `pipeline.run_rules`，毫秒级 |
 
-`answer_delta` 是**模型 token 的真增量**：`stream_polish()` 以 `stream=true` 拉取，边收边从
-`{"answer": "...", "sections": {...}}` 里增量提取 answer 字段（`llm/stream_json.py`），
-首字即推给前端。校验失败或截断时，`done` 会用模板答案整体覆盖已显示文本，避免半成品被当真。
+`prepare()` 总是先跑一遍规则引擎：它既是**红旗门禁**（命中就不进模型），也是模型失败时的**兜底结果**（用 `copy.deepcopy` 的状态，避免污染 agent 的状态）。
 
-首字延迟取决于模型是否带推理：`deepseek-chat` 约 0.5s，`deepseek-flash` 约 4–6s（先产出 reasoning）。
+agent 路径的服务端顺序：
 
-思考过程细化到“可审计”：
+1. 模型规划 → 调工具 → 结果回灌 → 再规划，最多 `llm_agent_max_steps`（默认 20）步；
+2. 每步实时推 `step_start/tool_call/tool_result/step_end`，不攒批；
+3. `submit_turn` 通过校验后组装结果（分数只来自 `KB.rank`）；
+4. `llm_polish` 用 `stream=true` 产出 `answer_delta` 真增量；
+5. 落 `turns` 表（含 sections / impression / trace），更新会话 `stage/turn_count/state`。
 
-- 图谱每一步发 `step_start`（含 `ts_ms`）、`tool_call`、`tool_result`、`step_end`（含 `duration_ms`）；
-- 模型调用作为第 8 步 `llm_polish` 单独计时，用户能看到这段真实耗时；
-- 推理模型的 `reasoning_content` 以 `thinking_delta` 逐段推送，抽屉里按原文展示（前端按帧合并，避免一字符一渲染）。
+### 4.1 agent 的工具面
+
+| 阶段 | 工具 | 后端实现 |
+|---|---|---|
+| 解析 | `align_symptoms` / `search_nodes` / `confirm_findings` | `KB.align`、节点模糊检索、写状态 |
+| 整合 | `get_state` / `check_red_flags` | 状态快照、`redflags.check` |
+| 决策 | `list_groups` / `score_candidates` / `suggest_questions` | `KB.route_groups`、`KB.rank`、`discriminate.build` |
+| 收尾 | `submit_turn` | 分级校验（stage=1 必须有合法追问；stage=2 必须达阈值） |
+
+模型拿不到分数写入权：`submit_turn` 不接受任何数字，八段与分数全部由引擎生成。
+
+### 4.2 失败与兜底
+
+| 情况 | 行为 |
+|---|---|
+| 模型网络/HTTP 失败 | 追加 `agent_fallback` 步骤，使用规则结果 |
+| 模型连续两轮不调用工具 | 同上 |
+| 超过步数上限 | 同上，错误写进 trace |
+| 工具参数非法 | 错误回灌，模型自行纠正，不中断 |
+| 红旗命中（规则前置） | 不调用模型，直接应急话术 |
 
 > SSE 用纯 ASGI 中间件包装，未使用 `BaseHTTPMiddleware`，避免流被整体缓冲。
 

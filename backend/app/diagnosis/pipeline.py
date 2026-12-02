@@ -96,6 +96,24 @@ def _enough(ranked: list[dict[str, Any]], hits: set[str], pool: list[str]) -> bo
     return len(hits) >= 5 and margin >= 5
 
 
+def finalize_result(result: dict[str, Any], state: dict, trace: list) -> dict[str, Any]:
+    """供 agent 复用的统一收尾：八段、主回答、impression、trace。"""
+    return _finish(result, state, trace)
+
+
+def grade_candidates(ranked: list[dict]) -> list[dict]:
+    """按相对分差给候选打把握度；首位用 score/margin/cover，其余最高"中"。"""
+    for i, r in enumerate(ranked):
+        if i == 0:
+            margin = r["score"] - (ranked[1]["score"] if len(ranked) > 1 else 0)
+            r["grade"] = output.grade_of(r["score"], margin, r.get("cover", 0))
+        else:
+            top_score = ranked[0]["score"] or 1
+            r["grade"] = "medium" if (r["score"] >= THRESHOLD and
+                                      r["score"] >= top_score * 0.7) else "low"
+    return ranked
+
+
 def _decide(kb: KB, pool: list[str], hits: set[str], ranked: list[dict],
             state: dict, run_mode: str, full_text: str, slots: dict,
             add) -> tuple[int, dict | None, bool, str]:
@@ -160,8 +178,8 @@ def _finish(result: dict[str, Any], state: dict, trace: list) -> dict[str, Any]:
     return result
 
 
-def run(kb: KB, text: str, slots: dict[str, Any], state: dict[str, Any] | None = None,
-        run_mode: str = "C") -> dict[str, Any]:
+def run_rules(kb: KB, text: str, slots: dict[str, Any], state: dict[str, Any] | None = None,
+              run_mode: str = "C") -> dict[str, Any]:
     state = state or new_state()
     text = (text or "").strip()
     trace: list[dict[str, Any]] = []
@@ -220,16 +238,7 @@ def run(kb: KB, text: str, slots: dict[str, Any], state: dict[str, Any] | None =
         f"{how}；池 {pool[:4]}" if pool else "未定位到组", source="graph")
 
     # 4) 计分
-    ranked = kb.rank(pool, hits, topn=5) if pool else []
-    for i, r in enumerate(ranked):
-        if i == 0:
-            margin = r["score"] - (ranked[1]["score"] if len(ranked) > 1 else 0)
-            r["grade"] = output.grade_of(r["score"], margin, r.get("cover", 0))
-        else:
-            # 非首位不给"高"，最多"中"：分差是相对首位的
-            top_score = ranked[0]["score"] or 1
-            r["grade"] = "medium" if (r["score"] >= THRESHOLD and
-                                      r["score"] >= top_score * 0.7) else "low"
+    ranked = grade_candidates(kb.rank(pool, hits, topn=5)) if pool else []
     add("score", "池内四类单元累加（边/或/且/组合）",
         f"{len(ranked)} 个候选，首位 {ranked[0]['disease']} {ranked[0]['score']:g} 分" if ranked
         else "池内无命中", source="graph")
@@ -258,3 +267,7 @@ def run(kb: KB, text: str, slots: dict[str, Any], state: dict[str, Any] | None =
         result["advice"] = ["依据不足，结论仅供参考；建议补充表现或送检"]
     add("finalize", "出结论并落 trace", f"stage={stage}，候选 {len(ranked)}", source="template")
     return _finish(result, state, trace)
+
+
+# 兼容旧调用（回归测试与兜底链路仍用 run）
+run = run_rules
