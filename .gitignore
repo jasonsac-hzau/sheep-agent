@@ -24,6 +24,7 @@ web/uploads/
 .env.local
 .env.*.local
 backend/.env
+backend/.env.test
 web/.env
 web/.env.development.local
 # 示例与生产构建配置保留
