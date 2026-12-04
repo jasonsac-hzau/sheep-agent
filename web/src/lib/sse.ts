@@ -26,6 +26,10 @@ export interface ThinkingStep {
   args?: string
   /** 该步的模型思考（规划阶段，按配置裁剪） */
   reasoning?: string
+  /** 已收到、等待该步轮到展示的推理原文 */
+  rawReasoning?: string
+  /** 该步推理是否已经展示完 */
+  reasoningDone?: boolean
   status?: 'running' | 'ok' | 'error'
 }
 

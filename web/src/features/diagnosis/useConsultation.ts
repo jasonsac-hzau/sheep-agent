@@ -25,6 +25,8 @@ export interface ChatMessage {
   time?: string
   /** 本轮工具轨迹，渲染在气泡内 */
   steps?: ThinkingStep[]
+  /** 已顺序揭示的步骤数 */
+  visibleSteps?: number
   /** 模型推理原文（流式追加） */
   reasoning?: string
   /** 是否仍在跑 */
@@ -123,41 +125,171 @@ export function useConsultation() {
 
   let abortCurrent: (() => void) | null = null
 
-  // 推理增量按帧合并，避免一字符一次渲染
+  // 推理增量按帧平滑吐字：小块追赶，避免整段突然贴上去
   let reasonBuf = ''
   let reasonRaf = 0
   let currentAi = -1
 
+  function appendReasoning(chunk: string) {
+    const m = messages.value[currentAi]
+    if (m) m.reasoning = (m.reasoning || '') + chunk
+  }
+
   function flushReasoning() {
     if (!reasonBuf) return
-    const m = messages.value[currentAi]
-    if (m) m.reasoning = (m.reasoning || '') + reasonBuf
+    appendReasoning(reasonBuf)
     reasonBuf = ''
+  }
+
+  function drainReasoning() {
+    reasonRaf = 0
+    if (!reasonBuf) return
+    const take = Math.min(reasonBuf.length, Math.max(1, Math.ceil(reasonBuf.length / 4)))
+    appendReasoning(reasonBuf.slice(0, take))
+    reasonBuf = reasonBuf.slice(take)
+    if (reasonBuf) reasonRaf = requestAnimationFrame(drainReasoning)
   }
 
   function queueReasoning(text: string) {
     reasonBuf += text
-    if (reasonRaf || typeof requestAnimationFrame === 'undefined') {
-      if (typeof requestAnimationFrame === 'undefined') flushReasoning()
+    if (reasonRaf) return
+    if (typeof requestAnimationFrame === 'undefined') {
+      flushReasoning()
       return
     }
-    reasonRaf = requestAnimationFrame(() => {
-      reasonRaf = 0
-      flushReasoning()
-    })
+    reasonRaf = requestAnimationFrame(drainReasoning)
+  }
+
+  // 每一步的模型推理也按帧吐字，避免整段直接出现
+  let stepReasonRaf = 0
+  const stepReasonQueues = new Map<
+    number,
+    { target: ThinkingStep; buf: string; onDone?: () => void }
+  >()
+
+  function flushStepReasoning() {
+    for (const q of stepReasonQueues.values()) {
+      q.target.reasoning = (q.target.reasoning || '') + q.buf
+    }
+    stepReasonQueues.clear()
+    if (stepReasonRaf) cancelAnimationFrame(stepReasonRaf)
+    stepReasonRaf = 0
+  }
+
+  function clearStepReasoning() {
+    stepReasonQueues.clear()
+    if (stepReasonRaf) cancelAnimationFrame(stepReasonRaf)
+    stepReasonRaf = 0
+  }
+
+  function drainStepReasoning() {
+    stepReasonRaf = 0
+    for (const [key, q] of stepReasonQueues) {
+      if (!q.buf) {
+        stepReasonQueues.delete(key)
+        continue
+      }
+      const take = q.buf.length > 80 ? 4 : q.buf.length > 24 ? 2 : 1
+      q.target.reasoning = (q.target.reasoning || '') + q.buf.slice(0, take)
+      q.buf = q.buf.slice(take)
+      if (!q.buf) {
+        stepReasonQueues.delete(key)
+        q.onDone?.()
+      }
+    }
+    if (stepReasonQueues.size) stepReasonRaf = requestAnimationFrame(drainStepReasoning)
+  }
+
+  function queueStepReasoning(target: ThinkingStep, text: string, onDone?: () => void) {
+    if (!text) return
+    const q = stepReasonQueues.get(target.step) || { target, buf: '' }
+    q.target = target
+    q.buf += text
+    if (onDone) q.onDone = onDone
+    stepReasonQueues.set(target.step, q)
+    if (stepReasonRaf) return
+    if (typeof requestAnimationFrame === 'undefined') {
+      flushStepReasoning()
+      return
+    }
+    stepReasonRaf = requestAnimationFrame(drainStepReasoning)
+  }
+
+  // 步骤展示队列：后端可以先跑完，前端按顺序逐步揭示
+  let presentVisible = 0
+  let presentDone = false
+  let presentTimer = 0
+
+  function clearPresentTimer() {
+    if (presentTimer) clearTimeout(presentTimer)
+    presentTimer = 0
+  }
+
+  function finalizePresentation() {
+    const m = messages.value[currentAi]
+    if (!m) return
+    m.visibleSteps = m.steps?.length || 0
+    m.live = false
+    m.collapsed = true
+    sending.value = false
+  }
+
+  function maybeFinishPresentation() {
+    if (!presentDone) return
+    const m = messages.value[currentAi]
+    if (!m) return
+    if (presentVisible < (m.steps?.length || 0)) return
+    if (stepReasonQueues.size) return
+    finalizePresentation()
+  }
+
+  function revealNextSoon(delay = 140) {
+    clearPresentTimer()
+    presentTimer = window.setTimeout(() => {
+      presentTimer = 0
+      revealNext()
+    }, delay)
+  }
+
+  function revealNext() {
+    const m = messages.value[currentAi]
+    if (!m) return
+    const steps = m.steps || []
+    if (presentVisible >= steps.length) {
+      maybeFinishPresentation()
+      return
+    }
+    const step = steps[presentVisible]
+    presentVisible += 1
+    m.visibleSteps = presentVisible
+    scrollTick.value++
+
+    if (step.rawReasoning) {
+      step.reasoningDone = false
+      queueStepReasoning(step, step.rawReasoning, () => {
+        step.reasoningDone = true
+        revealNextSoon()
+      })
+    } else if (step.reasoningDone) {
+      revealNextSoon()
+    }
   }
 
   function resetStreamState() {
     if (reasonRaf) cancelAnimationFrame(reasonRaf)
     reasonRaf = 0
     reasonBuf = ''
+    clearStepReasoning()
+    clearPresentTimer()
+    presentVisible = 0
+    presentDone = false
     modelNotice.value = ''
   }
 
   function pushAi(text = ''): number {
     messages.value.push({
       role: 'ai', text, streaming: true, time: nowTime(),
-      steps: [], reasoning: '', live: true, collapsed: false,
+      steps: [], visibleSteps: 0, reasoning: '', live: true, collapsed: false,
     })
     currentAi = messages.value.length - 1
     return currentAi
@@ -265,7 +397,7 @@ export function useConsultation() {
           ts_ms: p.ts_ms || 0,
           status: 'running',
         })
-        scrollTick.value++
+        if (presentVisible === 0) revealNext()
       },
       onToolCall: (p) => {
         const last = [...stepsOf(idx)].reverse().find((s) => s.action === p.tool)
@@ -285,13 +417,25 @@ export function useConsultation() {
       },
       onStepThinking: (p) => {
         const target = stepsOf(idx).find((s) => s.step === p.step)
-        if (target) target.reasoning = p.text || ''
+        if (!target) return
+        target.rawReasoning = p.text || ''
+        const at = stepsOf(idx).indexOf(target)
+        if (at >= presentVisible) return
+        if (target.reasoningDone) return
+        queueStepReasoning(target, target.rawReasoning, () => {
+          target.reasoningDone = true
+          revealNextSoon()
+        })
       },
       onStepEnd: (p) => {
         const target = stepsOf(idx).find((s) => s.step === p.step)
         if (target) {
           target.duration_ms = p.duration_ms
           target.status = 'ok'
+          if (!target.rawReasoning) {
+            target.reasoningDone = true
+            if (stepsOf(idx).indexOf(target) < presentVisible) revealNextSoon()
+          }
         }
       },
       onAnswerDelta: (t) => {
@@ -303,13 +447,11 @@ export function useConsultation() {
       },
       onDone: (payload) => {
         flushReasoning()
-        sending.value = false
+        presentDone = true
         const m = messages.value[idx]
         if (m) {
           m.text = payload.answer || m.text
           m.streaming = false
-          m.live = false
-          m.collapsed = true
         }
         impression.value = payload.impression ?? null
         sections.value = payload.sections ?? {}
@@ -320,11 +462,16 @@ export function useConsultation() {
             ? `模型未生效（${payload.model_hint}），本次为规则引擎输出`
             : '模型未生效，本次为规则引擎输出'
         }
+        maybeFinishPresentation()
       },
       onError: (e) => {
+        clearPresentTimer()
+        flushStepReasoning()
+        presentDone = true
         sending.value = false
         const m = messages.value[idx]
         if (m) {
+          m.visibleSteps = m.steps?.length || 0
           m.streaming = false
           m.live = false
           m.collapsed = true

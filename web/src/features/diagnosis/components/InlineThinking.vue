@@ -9,48 +9,50 @@
       <n-icon :size="13" class="it-chev"><ChevronForwardOutline /></n-icon>
     </button>
 
-    <div v-if="!collapsed" class="it-body">
-      <ol v-if="steps.length" class="timeline">
-        <li v-for="(s, i) in steps" :key="i" :class="['tl-item', s.status]">
-          <span class="tl-dot" />
-          <div class="tl-main">
-            <div class="tl-row">
-              <span class="tl-step">{{ s.step }}</span>
-              <span class="tl-action">{{ actionLabel(s.action) }}</span>
-              <n-tag v-if="s.source" size="tiny" :bordered="false"
-                     :type="s.source === 'llm' ? 'info' : 'default'">
-                {{ sourceLabel(s.source) }}
-              </n-tag>
-              <span v-if="s.status === 'running'" class="live-dot" />
-              <span v-if="s.duration_ms !== undefined" class="tl-ms tabular">
-                {{ fmt(s.duration_ms) }}
-              </span>
+    <Transition name="body">
+      <div v-if="!collapsed" class="it-body">
+        <TransitionGroup v-if="steps.length" name="step" tag="ol" class="timeline">
+          <li v-for="s in steps" :key="s.step" :class="['tl-item', s.status]">
+            <span class="tl-dot" />
+            <div class="tl-main">
+              <div class="tl-row">
+                <span class="tl-step">{{ s.step }}</span>
+                <span class="tl-action">{{ actionLabel(s.action) }}</span>
+                <n-tag v-if="s.source" size="tiny" :bordered="false"
+                       :type="s.source === 'llm' ? 'info' : 'default'">
+                  {{ sourceLabel(s.source) }}
+                </n-tag>
+                <span v-if="s.status === 'running'" class="live-dot" />
+                <span v-if="s.duration_ms !== undefined" class="tl-ms tabular">
+                  {{ fmt(s.duration_ms) }}
+                </span>
+              </div>
+              <div v-if="s.reasoning" class="tl-think" :title="s.reasoning">
+                {{ s.reasoning }}
+              </div>
+              <div v-if="s.tool" class="tl-tool">
+                <span class="tool-name">{{ s.tool }}</span>
+                <span v-if="s.args" class="tool-args">{{ s.args }}</span>
+                <span v-if="s.summary" class="tool-sum">· {{ s.summary }}</span>
+              </div>
+              <div v-else-if="s.summary" class="tl-tool">↳ {{ s.summary }}</div>
             </div>
-            <div v-if="s.reasoning" class="tl-think" :title="s.reasoning">
-              {{ s.reasoning }}
-            </div>
-            <div v-if="s.tool" class="tl-tool">
-              <span class="tool-name">{{ s.tool }}</span>
-              <span v-if="s.args" class="tool-args">{{ s.args }}</span>
-              <span v-if="s.summary" class="tool-sum">· {{ s.summary }}</span>
-            </div>
-            <div v-else-if="s.summary" class="tl-tool">↳ {{ s.summary }}</div>
-          </div>
-        </li>
-      </ol>
+          </li>
+        </TransitionGroup>
 
-      <div v-if="reasoning" class="reasoning">
-        <div class="sec-label">模型推理（生成过程原文）</div>
-        <div ref="rsBox" class="rs-box">{{ reasoning }}</div>
+        <div v-if="reasoning" class="reasoning">
+          <div class="sec-label">模型推理（生成过程原文）</div>
+          <div ref="rsBox" class="rs-box">{{ reasoning }}<span v-if="live" class="rs-caret" aria-hidden="true" /></div>
+        </div>
+
+        <div v-if="!steps.length && !reasoning" class="it-empty">正在准备…</div>
       </div>
-
-      <div v-if="!steps.length && !reasoning" class="it-empty">正在准备…</div>
-    </div>
+    </Transition>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ChevronForwardOutline, PulseOutline } from '@vicons/ionicons5'
 import type { ThinkingStep } from '@/lib/sse'
 
@@ -128,25 +130,53 @@ watch(
   },
 )
 
+let scrollRaf = 0
+
+/** 持续缓动跟随；用户主动上翻后让位 */
+function glideToBottom(el: HTMLElement) {
+  if (typeof requestAnimationFrame === 'undefined') {
+    el.scrollTop = el.scrollHeight
+    return
+  }
+  if (scrollRaf) return
+
+  const step = () => {
+    const target = el.scrollHeight - el.clientHeight
+    const diff = target - el.scrollTop
+    if (Math.abs(diff) < 1) {
+      el.scrollTop = target
+      scrollRaf = 0
+      return
+    }
+    if (diff > 160 && el.scrollTop > 8) {
+      scrollRaf = 0
+      return
+    }
+    el.scrollTop += diff * 0.2
+    scrollRaf = requestAnimationFrame(step)
+  }
+  scrollRaf = requestAnimationFrame(step)
+}
+
 // 推理原文跟随滚动，只在运行中生效
 watch(
   () => props.reasoning,
   async () => {
     if (!props.live || props.collapsed) return
     await nextTick()
-    const el = rsBox.value
-    if (el) el.scrollTop = el.scrollHeight
+    if (rsBox.value) glideToBottom(rsBox.value)
   },
 )
+
+onBeforeUnmount(() => cancelAnimationFrame(scrollRaf))
 </script>
 
 <style scoped>
 .inline-think {
   margin-bottom: var(--space-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--surface-sunken);
-  overflow: hidden;
+  border: 0;
+  background: transparent;
+  overflow: visible;
 }
 
 .it-head {
@@ -154,7 +184,7 @@ watch(
   align-items: center;
   gap: var(--space-2);
   width: 100%;
-  padding: 6px var(--space-3);
+  padding: 4px 0;
   border: 0;
   background: transparent;
   cursor: pointer;
@@ -163,8 +193,8 @@ watch(
   text-align: left;
 }
 
-.it-head:hover {
-  background: var(--surface-hover, rgba(0, 0, 0, 0.03));
+.it-head:hover .it-title {
+  color: var(--brand-600);
 }
 
 .it-icon {
@@ -192,7 +222,18 @@ watch(
 }
 
 .it-body {
-  padding: 0 var(--space-3) var(--space-3);
+  padding: 0 0 var(--space-3) 2px;
+}
+
+.body-enter-active,
+.body-leave-active {
+  transition: opacity 0.22s var(--ease-out), transform 0.22s var(--ease-out);
+}
+
+.body-enter-from,
+.body-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
 }
 
 .timeline {
@@ -200,6 +241,15 @@ watch(
   margin: 0;
   padding: 2px 0 0 var(--space-2);
   border-left: 1px solid var(--border);
+}
+
+.step-enter-active {
+  transition: opacity 0.3s var(--ease-out), transform 0.3s var(--ease-out);
+}
+
+.step-enter-from {
+  opacity: 0;
+  transform: translateY(7px) scale(0.99);
 }
 
 .tl-item {
@@ -215,10 +265,21 @@ watch(
   height: 6px;
   border-radius: 50%;
   background: var(--brand-500);
+  transition: background-color 0.2s ease, transform 0.2s ease;
 }
 
 .tl-item.running .tl-dot {
   background: var(--warning, #f59e0b);
+  animation: dot-breathe 1.5s ease-in-out infinite;
+}
+
+.tl-item.running .tl-dot::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border: 1px solid var(--warning, #f59e0b);
+  border-radius: 50%;
+  animation: dot-ring 1.6s ease-out infinite;
 }
 
 .tl-item.error .tl-dot {
@@ -257,10 +318,8 @@ watch(
   font-size: 11px;
   color: var(--text-faint);
   line-height: 1.55;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .tl-tool {
@@ -290,12 +349,31 @@ watch(
   height: 6px;
   border-radius: 50%;
   background: var(--warning, #f59e0b);
-  animation: blink 1s ease-in-out infinite;
+  animation: live-breathe 1.4s ease-in-out infinite;
 }
 
-@keyframes blink {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.25; }
+.inline-think.live .it-icon {
+  animation: icon-float 2.6s ease-in-out infinite;
+}
+
+@keyframes live-breathe {
+  0%, 100% { transform: scale(0.82); opacity: 0.5; }
+  50% { transform: scale(1.12); opacity: 1; }
+}
+
+@keyframes dot-breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.35); }
+}
+
+@keyframes dot-ring {
+  0% { transform: scale(0.55); opacity: 0.5; }
+  100% { transform: scale(1.9); opacity: 0; }
+}
+
+@keyframes icon-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-1.5px); }
 }
 
 .reasoning {
@@ -311,19 +389,52 @@ watch(
 .rs-box {
   max-height: 180px;
   overflow-y: auto;
-  padding: var(--space-2);
-  border-radius: var(--radius-sm);
-  background: var(--surface);
+  overscroll-behavior: contain;
+  padding: 2px 0 2px var(--space-3);
+  border-left: 2px solid var(--border);
   font-size: 11px;
   line-height: 1.6;
   color: var(--text-muted);
   white-space: pre-wrap;
   word-break: break-word;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+.rs-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: -2px;
+  border-radius: 1px;
+  background: var(--brand-500);
+  animation: caret-blink 1.1s steps(2, end) infinite;
+}
+
+@keyframes caret-blink {
+  50% { opacity: 0; }
 }
 
 .it-empty {
   padding-top: 4px;
   font-size: 11px;
   color: var(--text-faint);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .body-enter-active,
+  .body-leave-active,
+  .step-enter-active {
+    transition: none;
+  }
+
+  .tl-item.running .tl-dot,
+  .tl-item.running .tl-dot::after,
+  .live-dot,
+  .inline-think.live .it-icon,
+  .rs-caret {
+    animation: none;
+  }
 }
 </style>

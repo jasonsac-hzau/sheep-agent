@@ -34,13 +34,13 @@ Push = Callable[..., int]
 
 
 def shape_reasoning(text: str) -> str:
-    """按配置裁剪规划推理：summary 取首行，full 截断 400 字，off 丢弃。"""
-    mode = (settings.llm_trace_reasoning or "summary").lower()
+    """按配置裁剪规划推理：summary 取首行，full 保留原文，off 丢弃。"""
+    mode = (settings.llm_trace_reasoning or "full").lower()
     text = (text or "").strip()
     if mode == "off" or not text:
         return ""
     if mode == "full":
-        return text[:400]
+        return text
     first = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
     return first[:80]
 

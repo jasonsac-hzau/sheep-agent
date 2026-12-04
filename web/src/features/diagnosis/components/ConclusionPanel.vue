@@ -67,12 +67,12 @@
           <div class="direction">{{ impression.direction }}</div>
         </div>
 
-        <!-- 候选：环形分数 -->
+        <!-- 候选：环形置信度 -->
         <div v-if="topList.length" class="block">
           <div class="block-label">候选疾病（{{ topList.length }}）</div>
           <div class="cands">
             <div v-for="(c, i) in topList" :key="c.disease_id" class="cand" :class="{ lead: i === 0 }">
-              <svg class="ring" viewBox="0 0 40 40" :aria-label="`匹配度 ${pct(c)}%`">
+              <svg class="ring" viewBox="0 0 40 40" aria-hidden="true">
                 <circle class="ring-bg" cx="20" cy="20" r="16" />
                 <circle
                   class="ring-fg"
@@ -84,19 +84,16 @@
                   :stroke="gradeColor(c.grade)"
                 />
               </svg>
-              <span class="ring-score tabular">{{ c.score }}</span>
 
               <div class="cand-main">
                 <div class="cand-top">
                   <span class="name">{{ c.disease_name }}</span>
+                </div>
+                <div class="cand-meta">
+                  <span class="th">置信度</span>
                   <n-tag :type="gradeTag(c.grade)" size="tiny" round :bordered="false">
                     {{ gradeText(c.grade) }}
                   </n-tag>
-                </div>
-                <div class="cand-meta">
-                  <span v-if="c.threshold" class="th">阈值 {{ c.threshold }}</span>
-                  <span class="th-sep" v-if="c.threshold">·</span>
-                  <span class="th">匹配 {{ pct(c) }}%</span>
                 </div>
               </div>
             </div>
@@ -401,17 +398,6 @@ const gradeTag = (g?: string) =>
   transition: stroke-dasharray var(--dur-slow) var(--ease-out);
 }
 
-.ring-score {
-  position: absolute;
-  left: calc(var(--space-3) + 20px);
-  width: 40px;
-  text-align: center;
-  font-size: var(--text-xs);
-  font-weight: 700;
-  color: var(--text);
-  pointer-events: none;
-}
-
 .cand-main {
   flex: 1;
   min-width: 0;
@@ -445,11 +431,6 @@ const gradeTag = (g?: string) =>
 .th {
   font-size: var(--text-xs);
   color: var(--text-faint);
-}
-
-.th-sep {
-  color: var(--border-strong);
-  font-size: var(--text-xs);
 }
 
 /* chips */

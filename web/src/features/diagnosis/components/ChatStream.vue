@@ -1,7 +1,7 @@
 <!-- 会话流：消息列表 + 思考抽屉 + 输入区 -->
 <template>
   <section class="chat">
-    <div ref="listRef" class="list">
+    <div ref="listRef" class="list" @wheel.passive="onWheel">
       <TransitionGroup name="msg">
         <div v-for="(m, i) in messages" :key="i" :class="['row', m.role]">
           <n-avatar v-if="m.role === 'ai'" round :size="30" class="avatar ai">
@@ -10,7 +10,7 @@
           <div class="bubble-wrap">
             <InlineThinking
               v-if="m.role === 'ai' && (m.steps?.length || m.reasoning || m.live)"
-              :steps="m.steps || []"
+              :steps="visibleSteps(m)"
               :reasoning="m.reasoning || ''"
               :live="!!m.live"
               :collapsed="!!m.collapsed"
@@ -95,7 +95,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { PulseOutline, AddOutline } from '@vicons/ionicons5'
 import MarkdownView from '@/components/ui/MarkdownView.vue'
 import InlineThinking from './InlineThinking.vue'
@@ -125,6 +125,11 @@ const EXAMPLES = [
 const draft = ref('')
 const listRef = ref<HTMLElement | null>(null)
 
+function visibleSteps(m: ChatMessage) {
+  const all = m.steps || []
+  return m.visibleSteps === undefined ? all : all.slice(0, m.visibleSteps)
+}
+
 function toggleThinking(index: number) {
   const m = props.messages[index]
   if (m) m.collapsed = !m.collapsed
@@ -147,19 +152,76 @@ function onKeydown(e: KeyboardEvent) {
 function submit() {
   const t = draft.value.trim()
   if (!t || !props.active || props.sending) return
+  hold = false
   emit('send', t)
   draft.value = ''
 }
 
-/** 新消息或流式增量到达时滚到底 */
-watch(
-  () => `${props.scrollTick}|${props.messages.map((m) => m.text.length).join(',')}`,
-  async () => {
-    await nextTick()
+let scrollRaf = 0
+let hold = false
+
+function onWheel(e: WheelEvent) {
+  const el = listRef.value
+  if (!el) return
+  if (e.deltaY < 0) {
+    hold = true
+    cancelAnimationFrame(scrollRaf)
+    scrollRaf = 0
+    return
+  }
+  if (el.scrollHeight - el.scrollTop - el.clientHeight < 120) hold = false
+}
+
+/** 持续缓动跟随底部；用户上翻时暂停 */
+function followBottom() {
+  if (hold) return
+  if (typeof requestAnimationFrame === 'undefined') {
     const el = listRef.value
     if (el) el.scrollTop = el.scrollHeight
+    return
+  }
+  if (scrollRaf) return
+
+  const step = () => {
+    const el = listRef.value
+    if (!el) {
+      scrollRaf = 0
+      return
+    }
+    const target = el.scrollHeight - el.clientHeight
+    const diff = target - el.scrollTop
+    if (Math.abs(diff) < 1) {
+      el.scrollTop = target
+      scrollRaf = 0
+      return
+    }
+    if (hold) {
+      scrollRaf = 0
+      return
+    }
+    el.scrollTop += diff * 0.16
+    scrollRaf = requestAnimationFrame(step)
+  }
+  scrollRaf = requestAnimationFrame(step)
+}
+
+/** 新消息或流式增量到达时平滑跟随 */
+watch(
+  () =>
+    `${props.scrollTick}|${props.messages
+      .map(
+        (m) =>
+          m.text.length +
+          (m.steps || []).reduce((n, s) => n + (s.reasoning?.length || 0), 0),
+      )
+      .join(',')}`,
+  async () => {
+    await nextTick()
+    followBottom()
   },
 )
+
+onBeforeUnmount(() => cancelAnimationFrame(scrollRaf))
 
 defineExpose({ insert: (t: string) => (draft.value = t) })
 </script>
@@ -189,10 +251,13 @@ defineExpose({ insert: (t: string) => (draft.value = t) })
 .list {
   flex: 1;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--space-5);
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
 }
 
 .row {
