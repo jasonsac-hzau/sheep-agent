@@ -33,7 +33,7 @@
         >
           <div class="case-top">
             <span class="case-sheep">{{ c.sheepId || '未填羊号' }}</span>
-            <n-tag v-if="c.rating" size="tiny" type="success" round :bordered="false">
+            <n-tag v-if="c.rating != null" size="tiny" type="success" round :bordered="false">
               已评 {{ c.rating }}
             </n-tag>
             <n-tag v-else size="tiny" round :bordered="false">未评</n-tag>
@@ -41,8 +41,7 @@
           <div class="case-diag">{{ c.aiSummaryDiagnosis || '未知' }}</div>
           <div class="case-foot">
             <span class="mono">{{ c.diagnosisNo }}</span>
-            <!-- 后端 treatmentCount 目前语义是症状数 -->
-            <span class="tabular">{{ c.treatmentCount ?? 0 }} 项症状</span>
+            <span class="tabular">{{ c.treatmentCount ?? 0 }} 条处置</span>
           </div>
           <div class="case-time tabular">{{ c.createdAt }}</div>
         </button>

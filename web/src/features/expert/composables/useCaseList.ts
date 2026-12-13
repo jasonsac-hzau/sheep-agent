@@ -2,29 +2,33 @@
 import { ref } from 'vue'
 import { useMessage } from 'naive-ui'
 import { expertApi, type CaseSummary } from '@/lib/api/expert'
+import { useLatestRequest } from './useLatestRequest'
 
 export function useCaseList() {
   const message = useMessage()
   const keyword = ref('')
   const feedbackFilter = ref<string | null>(null)
   const cases = ref<CaseSummary[]>([])
-  const loading = ref(false)
+  const { loading, run } = useLatestRequest()
   const currentId = ref<number | null>(null)
 
-  async function load() {
-    loading.value = true
-    try {
-      cases.value = await expertApi.search({
-        keyword: keyword.value.trim(),
-        limit: 50,
-        feedback: (feedbackFilter.value as 'rated' | 'unrated') || undefined,
-      })
-    } catch (e: any) {
-      message.error(e?.message || '检索失败')
-      cases.value = []
-    } finally {
-      loading.value = false
-    }
+  function load() {
+    const filter = feedbackFilter.value
+    const params = {
+      keyword: keyword.value.trim(),
+      limit: 50,
+      feedback: filter === 'rated' || filter === 'unrated' ? filter : undefined,
+    } as const
+    return run(
+      (signal) => expertApi.search(params, signal),
+      (rows) => {
+        cases.value = rows
+      },
+      (error) => {
+        message.error(error instanceof Error ? error.message : '检索失败')
+        cases.value = []
+      },
+    )
   }
 
   function select(id: number) {

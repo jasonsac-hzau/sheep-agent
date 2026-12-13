@@ -17,13 +17,20 @@ import httpx
 
 from ..config import settings
 from ..diagnosis.output import SECTION_KEYS
+from .protocol import (
+    LLMError,
+    TransientError,
+    check_status,
+    first_choice,
+    next_data,
+    parse_frame,
+    parse_plan,
+    prompt_json,
+)
 from .stream_json import AnswerExtractor
 
 log = logging.getLogger("llm")
 
-
-class LLMError(RuntimeError):
-    """模型调用失败（网络、HTTP 错误、未配置）。由上层决定是否兜底。"""
 
 SYSTEM = """你是羊病接诊医生的语言层助手。你只负责把结构化诊断结果说成养殖户能听懂的话。
 
@@ -65,7 +72,7 @@ def _request_body(result: dict[str, Any], *, stream: bool = False) -> dict[str, 
         "model": settings.llm_model,
         "messages": [
             {"role": "system", "content": SYSTEM},
-            {"role": "user", "content": json.dumps(_payload(result), ensure_ascii=False)},
+            {"role": "user", "content": prompt_json(_payload(result))},
         ],
         "temperature": 0.2,
         "max_tokens": settings.llm_max_tokens,
@@ -79,9 +86,13 @@ def _request_body(result: dict[str, Any], *, stream: bool = False) -> dict[str, 
 def _validate_output(data: dict[str, Any], result: dict[str, Any],
                      known: set[str] | None) -> tuple[str, dict[str, str]] | None:
     """结构 + 病名 + 剂量三重校验；不通过返回 None。"""
-    answer = str(data.get("answer") or "").strip()
-    sections = data.get("sections") or {}
+    if not isinstance(data, dict) or not isinstance(data.get("answer"), str):
+        return None
+    answer = data["answer"].strip()
+    sections = data.get("sections", {})
     if not answer or not isinstance(sections, dict):
+        return None
+    if any(not isinstance(value, str) for value in sections.values()):
         return None
 
     allowed = {r["disease"] for r in (result.get("ranked") or [])[:3]}
@@ -91,9 +102,11 @@ def _validate_output(data: dict[str, Any], result: dict[str, Any],
     if redflag_disease:
         allowed.add(redflag_disease)      # 红旗病例没有 ranked，病名在 redflag 里
     text = answer + json.dumps(sections, ensure_ascii=False)
+    if re.search(r"[\ud800-\udfff]", text):
+        return None  # 孤立代理项不能编码为合法 UTF-8
     other = _mentions_other_disease(text, allowed, known or set())
     if other:
-        log.warning("llm mentioned non-candidate disease: %s", other)
+        log.warning("llm mentioned non-candidate disease")
         return None
     if re.search(r"\d+\s*(mg|ml|g|片|粒|支|IU)\b", text):
         log.warning("llm output dosage, fallback")
@@ -103,169 +116,155 @@ def _validate_output(data: dict[str, Any], result: dict[str, Any],
     return answer[:600], clean
 
 
+def model_client() -> httpx.AsyncClient:
+    """按轮次复用连接池，不在不同事件循环或用户请求之间共享客户端。"""
+    try:
+        return httpx.AsyncClient(timeout=settings.llm_timeout)
+    except (ImportError, ValueError, OSError) as exc:
+        raise LLMError("模型客户端初始化失败") from exc
+
+
+def _headers() -> dict[str, str]:
+    return {"Authorization": f"Bearer {settings.llm_api_key}"}
+
+
+def _endpoint() -> str:
+    return settings.llm_base_url.rstrip("/") + "/chat/completions"
+
+
+def _log_usage(usage: Any) -> None:
+    if isinstance(usage, dict):
+        counts = [usage.get(k) for k in ("prompt_tokens", "completion_tokens")]
+        if all(isinstance(n, int) for n in counts):
+            log.info("llm usage model=%s in=%s out=%s", settings.llm_model, *counts)
+
+
+async def _post(client: httpx.AsyncClient, body: dict) -> dict:
+    try:
+        response = await client.post(_endpoint(), headers=_headers(), json=body)
+        check_status(response.status_code)
+        return response.json()
+    except (httpx.HTTPError, ValueError, RecursionError, TypeError) as exc:
+        raise LLMError("模型请求失败或响应无效") from exc
+
+
 async def polish(result: dict[str, Any],
                  known: set[str] | None = None) -> tuple[str, dict[str, str]] | None:
-    """非流式：返回 (answer, sections)；任何失败都返回 None，由调用方走模板。"""
+    """非流式：不展示或记录上游响应正文，失败时由服务层回退。"""
     if not settings.llm_enabled:
         return None
     try:
-        async with httpx.AsyncClient(timeout=settings.llm_timeout) as client:
-            resp = await client.post(
-                settings.llm_base_url.rstrip("/") + "/chat/completions",
-                headers={"Authorization": f"Bearer {settings.llm_api_key}"},
-                json=_request_body(result),
-            )
-        if resp.status_code >= 400:
-            log.warning("llm http %s: %s", resp.status_code, resp.text[:200])
-            return None
-        body_json = resp.json()
-        choice = body_json["choices"][0]
-        if choice.get("finish_reason") == "length":
-            log.warning("llm truncated at max_tokens=%s", settings.llm_max_tokens)
-            return None
+        async with model_client() as client:
+            payload = await _post(client, _request_body(result))
+        choice = first_choice(payload)
+        _log_usage(payload.get("usage"))
         data = json.loads(_strip_fence(choice["message"]["content"]))
-    except Exception as exc:  # 超时、网络、解析
-        log.warning("llm failed: %s", exc)
+        return _validate_output(data, result, known)
+    except (LLMError, TypeError, ValueError, AttributeError, KeyError, RecursionError) as exc:
+        log.warning("llm polish failed: %s", type(exc).__name__)
         return None
 
-    validated = _validate_output(data, result, known)
-    if not validated:
-        return None
-    usage = body_json.get("usage") or {}
-    log.info("llm ok model=%s in=%s out=%s", settings.llm_model,
-             usage.get("prompt_tokens"), usage.get("completion_tokens"))
-    return validated
 
-
-async def _stream_once(result: dict[str, Any], known: set[str] | None,
-                        sink: dict[str, Any]):
-    """单次流式请求：产出 answer 增量，结束时把校验结果写入 sink。"""
+async def _stream_once(client: httpx.AsyncClient, result: dict[str, Any],
+                       known: set[str] | None, sink: dict[str, Any]):
+    """只有正常收尾并通过校验，才把结果交给持久化层。"""
     extractor = AnswerExtractor()
     parts: list[str] = []
-    finish_reason: str | None = None
-    usage: dict[str, Any] = {}
-
-    async with httpx.AsyncClient(timeout=settings.llm_timeout) as client, client.stream(
-        "POST",
-        settings.llm_base_url.rstrip("/") + "/chat/completions",
-        headers={"Authorization": f"Bearer {settings.llm_api_key}"},
-        json=_request_body(result, stream=True),
+    finished = False
+    async with client.stream(
+        "POST", _endpoint(), headers=_headers(), json=_request_body(result, stream=True),
     ) as resp:
-        if resp.status_code >= 400:
-            raw = await resp.aread()
-            log.warning("llm stream http %s: %s", resp.status_code, raw[:200])
-            return
-        async for line in resp.aiter_lines():
-            if not line.startswith("data:"):
-                continue
-            data = line[5:].strip()
+        check_status(resp.status_code)
+        lines = resp.aiter_lines()
+        while (data := await next_data(lines, settings.llm_timeout)) is not None:
             if data == "[DONE]":
+                finished = True
                 break
-            try:
-                obj = json.loads(data)
-            except json.JSONDecodeError:
-                log.warning("llm stream malformed frame: %s", data[:80])
+            frame = parse_frame(data)
+            _log_usage(frame.get("usage"))
+            if frame.get("choices") == [] and frame.get("usage") is not None:
                 continue
-            if obj.get("usage"):
-                usage = obj["usage"]
-            choice = (obj.get("choices") or [{}])[0]
-            finish_reason = choice.get("finish_reason") or finish_reason
+            choice = first_choice(frame)
             delta = choice.get("delta") or {}
-            # 推理模型会先流 reasoning_content，单独作为思考事件推给前端
+            if not isinstance(delta, dict):
+                raise LLMError("模型增量格式错误")
             reasoning = delta.get("reasoning_content") or delta.get("reasoning") or ""
-            if reasoning:
-                yield "thinking", reasoning
             content = delta.get("content") or ""
-            if not content:
-                continue
-            parts.append(content)
-            chunk = extractor.feed(content)
-            if chunk:
-                yield "answer", chunk
+            if not isinstance(reasoning, str) or not isinstance(content, str):
+                raise LLMError("模型增量不是文本")
+            if re.search(r"[\ud800-\udfff]", reasoning + content):
+                raise LLMError("模型流字符编码错误")
+            if reasoning and settings.llm_trace_reasoning.lower() == "full":
+                yield "thinking", reasoning
+            if content:
+                parts.append(content)
+                if chunk := extractor.feed(content):
+                    yield "answer", chunk
+            if choice.get("finish_reason") == "stop":
+                finished = True
+                break
 
-    if finish_reason in ("length", "content_filter"):
-        log.warning("llm stream stopped: %s", finish_reason)
-        return
-    try:
-        data = json.loads(_strip_fence("".join(parts)))
-    except Exception:
-        log.warning("llm stream returned invalid json")
-        return
-
-    validated = _validate_output(data, result, known)
-    if not validated:
-        return
-    sink["answer"], sink["sections"] = validated
-    log.info("llm stream ok model=%s in=%s out=%s", settings.llm_model,
-             usage.get("prompt_tokens"), usage.get("completion_tokens"))
+    if not finished:
+        raise TransientError("模型流未正常结束")
+    validated = _validate_output(json.loads(_strip_fence("".join(parts))), result, known)
+    if validated:
+        sink["answer"], sink["sections"] = validated
 
 
 async def stream_polish(result: dict[str, Any],
                         known: set[str] | None = None,
                         sink: dict[str, Any] | None = None):
-    """流式：边收边产出 answer 增量；结束后把校验结果写进 sink。
-
-    与 harness 的 retry boundary 一致：**首个可见字符输出前**失败可安全重试一次，
-    已吐字则不再重试（否则前端会看到重复文本）。
-    """
+    """仅首个可见增量之前的瞬时错误重试一次，不重放已展示的内容。"""
     sink = sink if sink is not None else {}
     sink.clear()
     if not settings.llm_enabled:
         return
 
-    for attempt in range(2):
-        emitted = False
-        try:
-            async for kind, text in _stream_once(result, known, sink):
-                emitted = True
-                yield kind, text
-        except Exception as exc:  # 超时、断流
-            log.warning("llm stream attempt %s failed: %s", attempt + 1, exc)
-
-        if sink.get("answer"):
-            return
-        if emitted:
-            return           # 已展示部分文本，重试会导致重复
-        if attempt == 0:
-            log.info("llm stream retry before first token")
+    emitted = False
+    try:
+        client = model_client()
+    except LLMError:
+        log.warning("llm client unavailable")
+        return
+    async with client:
+        for attempt in range(2):
+            try:
+                async for kind, text in _stream_once(client, result, known, sink):
+                    emitted = True
+                    yield kind, text
+                return
+            except (TransientError, httpx.TransportError, TimeoutError) as exc:
+                log.warning("llm stream attempt %s failed: %s", attempt + 1, type(exc).__name__)
+                if emitted or attempt:
+                    return
+            except (LLMError, httpx.HTTPError, ValueError, RecursionError) as exc:
+                log.warning("llm stream invalid output: %s", type(exc).__name__)
+                return
 
 
 async def chat_tools(messages: list[dict[str, Any]], tools: list[dict[str, Any]], *,
-                     temperature: float = 0.2,
-                     max_tokens: int | None = None) -> dict[str, Any]:
-    """OpenAI tools 协议调用（非流式）。返回 content / tool_calls / usage / finish_reason。"""
+                     temperature: float = 0.2, max_tokens: int | None = None,
+                     client: httpx.AsyncClient | None = None) -> dict[str, Any]:
+    """同一规划轮次共用客户端；独立调用时自行管理生命周期。"""
     if not settings.llm_enabled:
         raise LLMError("未配置大模型")
     body = {
-        "model": settings.llm_model,
-        "messages": messages,
-        "tools": tools,
-        "tool_choice": "auto",
-        "temperature": temperature,
-        "max_tokens": max_tokens or settings.llm_max_tokens,
+        "model": settings.llm_agent_model.strip() or settings.llm_model,
+        "messages": messages, "tools": tools,
+        "tool_choice": "auto", "temperature": temperature,
+        "max_tokens": max_tokens or settings.llm_agent_max_tokens or settings.llm_max_tokens,
     }
-    try:
-        async with httpx.AsyncClient(timeout=settings.llm_timeout) as client:
-            resp = await client.post(
-                settings.llm_base_url.rstrip("/") + "/chat/completions",
-                headers={"Authorization": f"Bearer {settings.llm_api_key}"},
-                json=body,
-            )
-    except Exception as exc:  # 网络、超时
-        raise LLMError(f"请求失败：{exc}") from exc
-    if resp.status_code >= 400:
-        raise LLMError(f"HTTP {resp.status_code}：{resp.text[:160]}")
-    data = resp.json()
-    choice = (data.get("choices") or [{}])[0]
-    msg = choice.get("message") or {}
-    return {
-        "content": msg.get("content") or "",
-        "tool_calls": msg.get("tool_calls") or [],
-        # 规划阶段的思考：deepseek-flash 每次工具调用都会带 reasoning_content
-        "reasoning": msg.get("reasoning_content") or msg.get("reasoning") or "",
-        "usage": data.get("usage") or {},
-        "finish_reason": choice.get("finish_reason"),
-    }
+    if effort := settings.llm_agent_reasoning_effort:
+        body.pop("temperature")
+        body.update(thinking={"type": "enabled"}, reasoning_effort=effort)
+    elif (settings.llm_agent_model in ("deepseek-flash", "deepseek-v4-pro")
+          and _endpoint().startswith("https://api.deepseek.com/")):
+        # 这些模型服务端默认开启思考；配置只换模型时不隐式开启多轮思考协议。
+        body["thinking"] = {"type": "disabled"}
+    if client is not None:
+        return parse_plan(await _post(client, body))
+    async with model_client() as owned:
+        return parse_plan(await _post(owned, body))
 
 
 def _strip_fence(text: str) -> str:

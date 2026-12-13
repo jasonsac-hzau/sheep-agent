@@ -19,26 +19,25 @@ def record_add(db: Session, record: Record) -> Record:
     return record
 
 
-def record_search(db: Session, *, keyword: str, limit: int) -> list[Record]:
-    stmt = select(Record)
+def record_search(db: Session, *, keyword: str, limit: int, feedback: str):
+    """只取列表列；利用 record_id 索引找最新评分，先筛选再截取。"""
+    latest = (select(Feedback.rating).where(Feedback.record_id == Record.id)
+              .order_by(Feedback.id.desc()).limit(1).scalar_subquery())
+    count = (select(func.count(Treatment.id)).where(Treatment.record_id == Record.id)
+             .scalar_subquery())
+    stmt = select(Record.id, Record.sheep_id, Record.diagnosis_no, Record.ai_summary_diagnosis,
+                  Record.created_at, Record.agent_mode, latest.label("rating"),
+                  count.label("treatment_count"))
     if keyword:
         like = f"%{keyword}%"
         stmt = stmt.where(or_(Record.sheep_id.like(like), Record.diagnosis_no.like(like),
                               Record.ai_summary_diagnosis.like(like),
                               Record.user_symptoms_text.like(like)))
-    return list(db.scalars(stmt.order_by(Record.id.desc()).limit(limit)).all())
-
-
-def treatment_counts(db: Session, record_ids: list[int]) -> set[int]:
-    if not record_ids:
-        return set()
-    rows = db.scalars(select(Treatment.record_id)
-                      .where(Treatment.record_id.in_(record_ids))).all()
-    return set(rows)
-
-
-def ratings(db: Session) -> dict[int, float | None]:
-    return {f.record_id: f.rating for f in db.scalars(select(Feedback)).all()}
+    if feedback == "rated":
+        stmt = stmt.where(latest.is_not(None))
+    elif feedback == "unrated":
+        stmt = stmt.where(latest.is_(None))
+    return db.execute(stmt.order_by(Record.id.desc()).limit(limit)).mappings().all()
 
 
 # ---------------- 处置 ----------------
@@ -46,8 +45,12 @@ def treatment_by_id(db: Session, tid: int) -> Treatment | None:
     return db.get(Treatment, tid)
 
 
-def treatments_of(db: Session, record_id: int) -> list[Treatment]:
-    return list(db.scalars(select(Treatment).where(Treatment.record_id == record_id)).all())
+def treatments_of(db: Session, record_id: int):
+    """单次查询取本病历的处置和处方名；已删处方不影响处置展示。"""
+    stmt = (select(Treatment, Prescription.name)
+            .outerjoin(Prescription, Treatment.prescription_id == Prescription.id)
+            .where(Treatment.record_id == record_id).order_by(Treatment.id))
+    return db.execute(stmt).all()
 
 
 def treatment_add(db: Session, t: Treatment) -> Treatment:
@@ -77,10 +80,6 @@ def prescription_list(db: Session, keyword: str) -> list[Prescription]:
         stmt = stmt.where(or_(Prescription.name.like(like), Prescription.content.like(like),
                               Prescription.category_big.like(like)))
     return list(db.scalars(stmt.order_by(Prescription.id.desc())).all())
-
-
-def prescription_names(db: Session) -> dict[int, str]:
-    return {p.id: p.name for p in db.scalars(select(Prescription)).all()}
 
 
 def prescription_delete(db: Session, p: Prescription) -> None:

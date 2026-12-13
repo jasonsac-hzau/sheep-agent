@@ -1,5 +1,5 @@
 /** 处置记录：处方库缓存、编辑器状态、增改审删。 */
-import { reactive, ref, type Ref } from 'vue'
+import { ref, type Ref } from 'vue'
 import { useDialog, useMessage } from 'naive-ui'
 import { expertApi, type CaseDetail, type TreatmentItem } from '@/lib/api/expert'
 import { prescriptionApi, type Prescription } from '@/lib/api/prescription'
@@ -18,11 +18,6 @@ export function useTreatment(detail: Ref<CaseDetail | null>, reload: () => Promi
   const editorOpen = ref(false)
   const saving = ref(false)
   const editing = ref<TreatmentItem | null>(null)
-  const form = reactive<TreatmentForm>({
-    prescriptionId: null,
-    planContent: '',
-    nextTreatmentDate: null,
-  })
 
   async function loadPrescriptions() {
     if (prescriptions.value.length) return
@@ -36,14 +31,11 @@ export function useTreatment(detail: Ref<CaseDetail | null>, reload: () => Promi
   function openEditor(t?: TreatmentItem) {
     loadPrescriptions()
     editing.value = t ?? null
-    form.prescriptionId = t?.prescriptionId ?? null
-    form.planContent = t?.planContent ?? ''
-    form.nextTreatmentDate = t?.nextTreatmentDate ?? null
     editorOpen.value = true
   }
 
   async function save(payload: TreatmentForm) {
-    if (!detail.value) return
+    if (!detail.value || saving.value) return
     if (!payload.planContent.trim()) {
       message.warning('请填写治疗方案内容')
       return
@@ -104,7 +96,7 @@ export function useTreatment(detail: Ref<CaseDetail | null>, reload: () => Promi
   }
 
   return {
-    prescriptions, editorOpen, saving, editing, form,
+    prescriptions, editorOpen, saving, editing,
     openEditor, save, approve: (t: TreatmentItem) => audit(t, true),
     reject: (t: TreatmentItem) => audit(t, false), remove,
   }

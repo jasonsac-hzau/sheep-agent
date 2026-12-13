@@ -37,6 +37,7 @@ class TurnPlan:
     state: dict[str, Any]
     rule_result: dict[str, Any]
     use_agent: bool
+    fallback_reason: str = ""
 
 
 def prepare(db: Session, user: User, session_id: int, text: str) -> TurnPlan:
@@ -60,6 +61,7 @@ def new_context(plan: TurnPlan) -> ToolContext:
 
 def fallback(plan: TurnPlan, reason: str) -> dict[str, Any]:
     """模型侧失败：沿用规则结果，并在 trace 里留痕，前端可见。"""
+    plan.fallback_reason = reason[:120] or "模型调度未完成"
     result = plan.rule_result
     result["trace"].append({
         "step": len(result["trace"]) + 1, "action": "agent_fallback", "reason": "模型调度未完成",
@@ -67,6 +69,17 @@ def fallback(plan: TurnPlan, reason: str) -> dict[str, Any]:
         "status": "error",
     })
     return result
+
+
+def template_status(plan: TurnPlan, result: dict) -> tuple[ModelStatus, str] | None:
+    """两种传输方式共用同一门禁；规划失败时本轮不再向故障供应商发润色请求。"""
+    if result.get("redflag"):
+        return ModelStatus.OK, ""
+    if plan.fallback_reason:
+        return ModelStatus.DEGRADED, plan.fallback_reason
+    if not settings.llm_enabled:
+        return ModelStatus.RULE, "未配置大模型"
+    return None
 
 
 def _sync(session: Consultation, result: dict[str, Any]) -> None:
@@ -113,12 +126,11 @@ async def stream_answer(db: Session, plan: TurnPlan,
     session = plan.session
     text = plan.text
 
-    if result.get("redflag") or not settings.llm_enabled:
+    if template := template_status(plan, result):
         answer = result["answer"] or ""
         for i in range(0, len(answer), 24):
             yield {"type": "delta", "text": answer[i:i + 24]}
-        status, hint = (ModelStatus.OK, "") if result.get("redflag") else (
-            ModelStatus.RULE, "未配置大模型")
+        status, hint = template
         yield {"type": "done", **_persist(db, session, text, result, answer,
                                           result["sections"], status, hint)}
         return
@@ -145,9 +157,8 @@ async def stream_answer(db: Session, plan: TurnPlan,
 async def answer_once(db: Session, plan: TurnPlan, result: dict[str, Any]) -> dict[str, Any]:
     """非流式：红旗与无模型直接落库，其余等模型完整返回。"""
     session, text = plan.session, plan.text
-    if result.get("redflag") or not settings.llm_enabled:
-        status = ModelStatus.OK if result.get("redflag") else ModelStatus.RULE
-        hint = "" if result.get("redflag") else "未配置大模型"
+    if template := template_status(plan, result):
+        status, hint = template
         return _persist(db, session, text, result, result["answer"], result["sections"],
                         status, hint)
 

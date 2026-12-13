@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import UTC
 from typing import Any
 
@@ -58,6 +59,15 @@ def turn_item(t: Turn) -> dict[str, Any]:
         # 每轮自己的步骤轨迹：刷新后可在气泡内还原思考过程
         "trace": loads(t.trace_json, []),
         "created_at": fmt_time(t.created_at),
+    }
+
+
+def record_summary(row: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "id": row["id"], "sheepId": row["sheep_id"], "diagnosisNo": row["diagnosis_no"],
+        "aiSummaryDiagnosis": row["ai_summary_diagnosis"], "createdAt": fmt_time(row["created_at"]),
+        "treatmentCount": row["treatment_count"], "agentMode": row["agent_mode"],
+        "rating": row["rating"],
     }
 
 

@@ -6,14 +6,15 @@
 """
 from __future__ import annotations
 
-import json
 import time
 from collections.abc import AsyncIterator, Callable
+from contextlib import nullcontext
 from typing import Any
 
 from ..config import settings
 from ..diagnosis import pipeline
-from ..llm.client import LLMError, chat_tools
+from ..llm.client import LLMError, chat_tools, model_client
+from ..llm.protocol import prompt_json
 from .prompts import SYSTEM_AGENT
 from .schemas import TOOL_SPECS
 from .tools import ToolContext, execute
@@ -55,7 +56,7 @@ def _case_message(ctx: ToolContext, text: str) -> str:
         f"- 已否认：{names([ctx.kb.disp(n) for n in (ctx.state.get('negated') or [])])}\n"
         f"- 未识别残片：{names(ctx.state.get('unmatched') or [])}\n"
         f"- 已问过：{names([ctx.kb.disp(n) for n in (ctx.state.get('asked') or [])])}\n"
-        f"- 表单信息：{json.dumps(ctx.slots, ensure_ascii=False) if ctx.slots else '无'}\n\n"
+        f"- 表单信息：{prompt_json(ctx.slots) if ctx.slots else '无'}\n\n"
         f"请从解析开始，按需调用工具，最后用 submit_turn 收尾。"
     )
 
@@ -133,13 +134,24 @@ async def _exec_tools(calls: list[dict], ctx: ToolContext, messages: list[dict],
                           "status": "ok" if ok else "error"})
         yield {"type": "tool_result", "tool": name, "summary": summary, "ok": ok}
         yield {"type": "step_end", "step": step, "duration_ms": round(dur * 1000, 2)}
+        if ctx.submitted:
+            return  # 同批次中提交后的工具不能再次修改已定稿的状态
         body = {k: v for k, v in payload.items() if k != "_summary"}
         messages.append({"role": "tool", "tool_call_id": call.get("id", ""),
-                         "content": json.dumps(body, ensure_ascii=False)})
+                         "content": prompt_json(body)})
 
 
 async def agent_stream(ctx: ToolContext, text: str) -> AsyncIterator[dict]:
     """跑一轮工具循环；事件边走边推，最终结果写在 ctx.result。"""
+    try:
+        async with model_client() if settings.llm_enabled else nullcontext() as client:
+            async for event in _plan(ctx, text, client):
+                yield event
+    except LLMError as exc:
+        ctx.error = str(exc)
+
+
+async def _plan(ctx: ToolContext, text: str, client) -> AsyncIterator[dict]:
     started = time.perf_counter()
     trace: list[dict] = []
     step_no = 0
@@ -168,7 +180,7 @@ async def agent_stream(ctx: ToolContext, text: str) -> AsyncIterator[dict]:
                "ts_ms": trace[-1]["ts_ms"]}
         t0 = time.perf_counter()
         try:
-            resp = await chat_tools(messages, TOOL_SPECS)
+            resp = await chat_tools(messages, TOOL_SPECS, client=client)
         except LLMError as exc:
             cost = (time.perf_counter() - t0) * 1000
             trace[-1].update({"summary": f"模型调用失败：{exc}", "status": "error",
@@ -179,7 +191,11 @@ async def agent_stream(ctx: ToolContext, text: str) -> AsyncIterator[dict]:
         cost = (time.perf_counter() - t0) * 1000
         calls = resp["tool_calls"]
         usage = resp.get("usage") or {}
-        thought = shape_reasoning(resp.get("reasoning") or "")
+        raw_reasoning = resp.get("reasoning") or ""
+        thinking_mode = bool(settings.llm_agent_reasoning_effort)
+        # DeepSeek 要求在本轮工具调用历史中回送原字段；不进入 SSE、日志或数据库。
+        previous = {"reasoning_content": raw_reasoning} if thinking_mode else {}
+        thought = "" if thinking_mode else shape_reasoning(raw_reasoning)
         if thought:
             trace[-1]["reasoning"] = thought
             yield {"type": "step_thinking", "step": step, "text": thought}
@@ -195,7 +211,7 @@ async def agent_stream(ctx: ToolContext, text: str) -> AsyncIterator[dict]:
                 ctx.error = "模型未调用工具"
                 return
             nudged = True
-            messages.append({"role": "assistant", "content": resp.get("content") or ""})
+            messages.append({"role": "assistant", "content": resp.get("content") or "", **previous})
             messages.append({"role": "user",
                              "content": "必须调用工具完成本轮；收尾请调用 submit_turn。"})
             continue
@@ -210,7 +226,7 @@ async def agent_stream(ctx: ToolContext, text: str) -> AsyncIterator[dict]:
         yield {"type": "step_end", "step": step, "duration_ms": round(cost, 2)}
 
         messages.append({"role": "assistant", "content": resp.get("content") or "",
-                         "tool_calls": calls})
+                         "tool_calls": calls, **previous})
         async for event in _exec_tools(calls, ctx, messages, trace, push):
             yield event
         if ctx.submitted:

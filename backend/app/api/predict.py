@@ -14,7 +14,6 @@ from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 
 from ..agent.loop import agent_stream
-from ..config import settings
 from ..core.guards import CurrentUser, DbSession
 from ..schemas import PredictIn
 from ..services import diagnosis_service
@@ -82,7 +81,7 @@ async def predict_stream(body: PredictIn, user: CurrentUser, db: DbSession):
                         "text": f"⚠️ 命中烈性病风险：{redflag['disease']}，已切换应急处置流程"})
 
         # 模型表达单独作为一步，让用户看到这段真实耗时
-        use_llm = not redflag and settings.llm_enabled
+        use_llm = diagnosis_service.template_status(plan, result) is None
         llm_step = len(result["trace"]) + 1
         llm_started = None
         if use_llm:
@@ -114,8 +113,9 @@ async def predict_stream(body: PredictIn, user: CurrentUser, db: DbSession):
 
         if llm_started is not None:
             cost = round((time.perf_counter() - llm_started) * 1000)
-            yield _sse({"type": "tool_result", "tool": "llm_polish",
-                        "summary": f"输出 {emitted} 字"})
+            ok = bool(done and done.get("model_status") == "ok")
+            yield _sse({"type": "tool_result", "tool": "llm_polish", "ok": ok,
+                        "summary": f"输出 {emitted} 字" if ok else "回退模板"})
             yield _sse({"type": "step_end", "step": llm_step, "duration_ms": cost})
 
         if done:
