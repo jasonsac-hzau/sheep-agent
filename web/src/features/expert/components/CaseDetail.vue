@@ -1,7 +1,8 @@
 <!-- 右栏：病历详情（概要 / 治疗 / 评价） -->
 <template>
   <section class="detail">
-    <div v-if="!detail" class="placeholder">
+    <div v-if="!detail && loading" class="placeholder"><n-spin size="small" /></div>
+    <div v-else-if="!detail" class="placeholder">
       <n-icon :size="34" class="ph-icon"><MedkitOutline /></n-icon>
       <p>从左侧选择一份病历开始审阅</p>
     </div>
@@ -56,7 +57,7 @@ import CaseSummary from './CaseSummary.vue'
 import TreatmentPanel from './TreatmentPanel.vue'
 import FeedbackPanel from './FeedbackPanel.vue'
 
-defineProps<{ detail: CaseDetail | null; fbRating: number; fbComment: string }>()
+defineProps<{ detail: CaseDetail | null; loading: boolean; fbRating: number; fbComment: string }>()
 
 const emit = defineEmits<{
   chat: []

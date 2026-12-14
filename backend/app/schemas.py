@@ -35,6 +35,22 @@ class PredictIn(BaseModel):
     text: str = ""
 
 
+class RecordIn(BaseModel):
+    """multipart 病历字段。业务字段顺序保留旧版幂等指纹的兼容性。"""
+
+    diagnosis_no: str
+    sheep_id: str
+    reporter: str
+    symptoms_text: str
+    diagnosis: str
+    treatment: str
+    prevention: str
+    symptoms: str
+    session_id: int
+    agent_mode: str
+    confidence: str
+
+
 class TreatmentIn(BaseModel):
     record_id: int
     plan_content: str = ""

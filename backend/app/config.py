@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -32,6 +34,10 @@ class Settings(BaseSettings):
     llm_base_url: str = "https://api.deepseek.com/v1"
     llm_api_key: str = ""
     llm_model: str = "deepseek-chat"
+    # 单独升级负责证据整理与工具选择的规划器，不连带替换语言润色模型。
+    llm_agent_model: str = ""
+    llm_agent_reasoning_effort: Literal["", "low", "high", "max"] = ""
+    llm_agent_max_tokens: int | None = Field(default=None, ge=128, le=32768)
     llm_timeout: float = 15.0
     llm_agent: bool = True
     llm_agent_max_steps: int = 20
@@ -54,6 +60,16 @@ class Settings(BaseSettings):
                 raise RuntimeError("生产环境必须显式设置 JWT_SECRET，禁止使用默认值")
             if self.open_stage:
                 raise RuntimeError("生产环境必须将 OPEN_STAGE 置为 false")
+        return self
+
+    @model_validator(mode="after")
+    def _guard_agent_reasoning(self):
+        if self.llm_agent_reasoning_effort:
+            url = urlsplit(self.llm_base_url)
+            if (url.scheme, url.netloc) != ("https", "api.deepseek.com"):
+                raise ValueError("工具规划的思考模式仅支持已适配的 DeepSeek 官方 API")
+            if self.llm_agent_model not in ("deepseek-flash", "deepseek-v4-pro"):
+                raise ValueError("思考模式须配置 LLM_AGENT_MODEL 为 deepseek-flash 或 deepseek-v4-pro")
         return self
 
     @property

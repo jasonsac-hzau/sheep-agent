@@ -3,85 +3,86 @@
 from __future__ import annotations
 
 import hashlib
+from contextlib import ExitStack
 from datetime import datetime
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from ..core.errors import Conflict, NotFound, ValidationFailed
-from ..infra.storage import delete_upload, save_upload
+from ..core.errors import Conflict, NotFound
+from ..infra.storage import delete_upload, save_upload, upload_digest
 from ..models import Record, User
 from ..repositories import catalog_repo as repo
-from ..serializers import dumps, loads, record_item, treatment_item
-
-# 参与幂等指纹的业务字段；diagnosisId 由前端每次点击重新生成，故意排除
-_IDEM_FIELDS = ("sheep_id", "reporter", "symptoms_text", "diagnosis", "treatment",
-                "prevention", "symptoms", "session_id", "agent_mode", "confidence")
+from ..schemas import RecordIn
+from ..serializers import dumps, record_item, record_summary, treatment_item
+from .consultation_service import get_owned
 
 
-def _request_hash(payload: dict, files: list) -> str:
-    """同一份提交必须得到同一个指纹；文件只取名称与大小，避免读流。"""
+def _request_hash(form: RecordIn, files: list) -> str:
+    # 客户端重试会重新生成 diagnosisId。结构化编码避免用户文本中的分隔符产生歧义。
+    payload = form.model_dump(exclude={"diagnosis_no"})
+    payload["files"] = [(f.filename, upload_digest(f)) for f in files]
+    return hashlib.sha256(dumps(payload).encode()).hexdigest()
+
+
+def _legacy_hash(form: RecordIn, files: list) -> str:
+    """兼容升级前已落库的幂等键；旧指纹只含附件名和大小。"""
     digest = hashlib.sha256()
-    for key in _IDEM_FIELDS:
-        digest.update(f"{key}={payload.get(key)};".encode())
+    for key, value in form.model_dump(exclude={"diagnosis_no"}).items():
+        digest.update(f"{key}={value};".encode())
     for f in files:
-        digest.update(f"file={getattr(f, 'filename', '')}:{getattr(f, 'size', '')};".encode())
+        digest.update(f"file={f.filename}:{f.size};".encode())
     return digest.hexdigest()
 
 
-def _replay(record: Record, request_hash: str) -> dict:
-    if record.request_hash and record.request_hash != request_hash:
+def _replay(record: Record, request_hash: str, form: RecordIn, files: list) -> dict:
+    if record.request_hash and record.request_hash != request_hash and (
+        record.request_hash != _legacy_hash(form, files)
+    ):
         raise Conflict("幂等键已用于另一份内容，请重新发起保存")
     return {"ok": True, "id": record.id, "diagnosisNo": record.diagnosis_no,
             "idempotent": True}
 
 
-async def save(db: Session, user: User, *, diagnosis_no: str, sheep_id: str, reporter: str,
-               symptoms_text: str, diagnosis: str, treatment: str, prevention: str,
-               symptoms: str, session_id: int, agent_mode: str, confidence: str,
-               files: list, idempotency_key: str | None = None) -> dict:
-    key = (idempotency_key or "").strip()[:64] or None
-    payload = {
-        "sheep_id": sheep_id, "reporter": reporter, "symptoms_text": symptoms_text,
-        "diagnosis": diagnosis, "treatment": treatment, "prevention": prevention,
-        "symptoms": symptoms, "session_id": session_id, "agent_mode": agent_mode,
-        "confidence": confidence,
-    }
-    request_hash = _request_hash(payload, files or [])
-
-    # 先查：常见重试直接回放，不重复落盘
+def save(db: Session, user: User, form: RecordIn, files: list,
+         idempotency_key: str | None = None) -> dict:
+    if form.session_id:
+        get_owned(db, user, form.session_id)
+    key = (idempotency_key or "").strip() or None
+    user_id = user.id
+    request_hash = _request_hash(form, files) if key else ""
     if key:
-        existing = repo.record_by_idempotency(db, user.id, key)
+        existing = repo.record_by_idempotency(db, user_id, key)
         if existing:
-            return _replay(existing, request_hash)
-
-    media: list[dict] = []
-    for f in files or []:
-        try:
-            media.append(await save_upload(f))
-        except ValueError as exc:
-            raise ValidationFailed(str(exc)) from exc
+            return _replay(existing, request_hash, form, files)
 
     record = Record(
-        diagnosis_no=diagnosis_no or f"DX{datetime.now():%Y%m%d%H%M%S}",
-        session_id=session_id or None, sheep_id=sheep_id, reporter_name=reporter,
-        user_symptoms_text=symptoms_text, ai_summary_diagnosis=diagnosis,
-        ai_summary_treatment=treatment, ai_summary_prevention=prevention,
-        symptoms_json=symptoms or "[]", media_json=dumps(media),
-        agent_mode=agent_mode, confidence=confidence, created_by=user.id,
-        idempotency_key=key, request_hash=request_hash if key else None,
+        diagnosis_no=form.diagnosis_no or f"DX{datetime.now():%Y%m%d%H%M%S}",
+        session_id=form.session_id or None, sheep_id=form.sheep_id, reporter_name=form.reporter,
+        user_symptoms_text=form.symptoms_text, ai_summary_diagnosis=form.diagnosis,
+        ai_summary_treatment=form.treatment, ai_summary_prevention=form.prevention,
+        symptoms_json=form.symptoms or "[]", agent_mode=form.agent_mode,
+        confidence=form.confidence, created_by=user_id,
+        idempotency_key=key, request_hash=request_hash or None,
     )
-    repo.record_add(db, record)
     try:
-        db.commit()
+        # 事务边界覆盖所有附件、flush 和 commit；失败只补偿本次新建的文件。
+        with ExitStack() as cleanup:
+            cleanup.callback(db.rollback)
+            media = []
+            for file in files:
+                item = save_upload(file)
+                cleanup.callback(delete_upload, item["filePath"])
+                media.append(item)
+            record.media_json = dumps(media)
+            repo.record_add(db, record)
+            db.commit()
+            cleanup.pop_all()
     except IntegrityError:
-        # 并发下唯一索引兜底：另一个请求已抢先落库
-        db.rollback()
-        for m in media:
-            delete_upload(m.get("filePath", ""))
-        existing = repo.record_by_idempotency(db, user.id, key) if key else None
+        # 预查未命中、并发写入先提交时，唯一索引可能在 flush 就抛异常。
+        existing = repo.record_by_idempotency(db, user_id, key) if key else None
         if existing:
-            return _replay(existing, request_hash)
+            return _replay(existing, request_hash, form, files)
         raise Conflict("保存冲突，请重试") from None
 
     return {"ok": True, "id": record.id, "diagnosisNo": record.diagnosis_no,
@@ -89,42 +90,23 @@ async def save(db: Session, user: User, *, diagnosis_no: str, sheep_id: str, rep
 
 
 def search(db: Session, *, keyword: str, limit: int, feedback: str) -> list[dict]:
-    rows = repo.record_search(db, keyword=keyword, limit=limit)
-    ids = [r.id for r in rows]
-    treated = repo.treatment_counts(db, ids)
-    ratings = repo.ratings(db)
-    items = []
-    for r in rows:
-        rating = ratings.get(r.id)
-        if feedback == "rated" and rating is None:
-            continue
-        if feedback == "unrated" and rating is not None:
-            continue
-        items.append({
-            "id": r.id, "sheepId": r.sheep_id, "diagnosisNo": r.diagnosis_no,
-            "aiSummaryDiagnosis": r.ai_summary_diagnosis,
-            "createdAt": record_item(r)["createdAt"],
-            "treatmentCount": 1 if r.id in treated else 0,
-            "agentMode": r.agent_mode, "rating": rating,
-        })
-    return items
+    rows = repo.record_search(db, keyword=keyword, limit=limit, feedback=feedback)
+    return [record_summary(row) for row in rows]
 
 
 def detail(db: Session, record_id: int) -> dict:
     record = repo.record_by_id(db, record_id)
     if not record:
         raise NotFound("病历不存在")
-    names = repo.prescription_names(db)
-    symptoms = loads(record.symptoms_json, [])
-    media = loads(record.media_json, [])
+    data = record_item(record)
     return {
-        "record": record_item(record),
-        "symptoms": [{"id": i, "name": s if isinstance(s, str) else str(s), "severity": ""}
-                     for i, s in enumerate(symptoms)],
+        "record": data,
+        "symptoms": [{"id": i, "name": str(s), "severity": ""}
+                     for i, s in enumerate(data["symptoms"])],
         "medias": [{"id": i, "filePath": m.get("filePath", ""),
                     "fileType": m.get("fileType", ""),
                     "originalName": m.get("originalName", "")}
-                   for i, m in enumerate(media)],
-        "treatments": [treatment_item(t, names.get(t.prescription_id or 0, ""))
-                       for t in repo.treatments_of(db, record.id)],
+                   for i, m in enumerate(data["media"])],
+        "treatments": [treatment_item(t, name or "")
+                       for t, name in repo.treatments_of(db, record.id)],
     }

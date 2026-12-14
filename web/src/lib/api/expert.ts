@@ -85,10 +85,13 @@ export interface UpdateTreatmentPayload {
 
 export const expertApi = {
   /** 病历检索（返回数组，不是分页结构） */
-  search: (params: { keyword?: string; limit?: number; feedback?: 'rated' | 'unrated' } = {}) =>
-    request<CaseSummary[]>(`/v1/expert/search${qs(params)}`),
+  search: (
+    params: { keyword?: string; limit?: number; feedback?: 'rated' | 'unrated' } = {},
+    signal?: AbortSignal,
+  ) => request<CaseSummary[]>(`/v1/expert/search${qs(params)}`, { signal }),
 
-  detail: (id: number) => request<CaseDetail>(`/v1/expert/detail/${id}`),
+  detail: (id: number, signal?: AbortSignal) =>
+    request<CaseDetail>(`/v1/expert/detail/${id}`, { signal }),
 
   // ---- 治疗记录 ----
   createTreatment: (p: CreateTreatmentPayload) =>
@@ -114,7 +117,7 @@ export const expertApi = {
     request<{ ok: boolean; id: number }>('/v1/expert/treatment/update', {
       method: 'PUT',
       body: {
-        treatment_id: p.treatmentId,
+        id: p.treatmentId,
         plan_content: p.planContent,
         status: p.status,
         treatment_status: p.treatment_status,
@@ -158,9 +161,10 @@ export const expertApi = {
     }),
 
   // ---- 反馈 ----
-  feedback: (recordId: number) =>
+  feedback: (recordId: number, signal?: AbortSignal) =>
     request<{ rating?: number; comment?: string; tags?: string[] } | null>(
       `/v1/expert/feedback?record_id=${recordId}`,
+      { signal },
     ),
 
   submitFeedback: (p: { record_id: number; rating: number; comment?: string; tags?: string[] }) =>

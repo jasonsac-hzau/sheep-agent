@@ -109,9 +109,26 @@ sheep-agent/
 | 仅代码守卫 | `backend\.venv\Scripts\python.exe backend\scripts\check_rules.py` |
 | 仅引擎回归 | `backend\.venv\Scripts\python.exe backend\tests\test_parity.py` |
 | 数据库迁移 | `cd backend && .venv\Scripts\alembic.exe upgrade head` |
+| 模型链路回归 | `cd backend && python tests/test_llm_transport.py`（模拟供应商，不需要密钥） |
+| 病历接口回归 | `cd backend && python tests/test_records.py`（激活虚拟环境） |
+| 病历检索微基准 | `cd backend && python scripts/benchmark_record_search.py`（合成数据、内存 SQLite） |
+| 专家工作台请求回归 | `cd web && npm test`（使用模拟 HTTP 响应） |
 | 前端构建 | `cd web && npm run build` |
 
 ---
+
+### 模型请求与降级
+
+- 模型输入中的结构化字段使用紧凑 JSON 编码，不改字段和原文。模型工具规划在同一轮内复用 HTTP 客户端。规划失败时直接使用已生成的规则模板并标记 `degraded`，本轮不再请求模型润色。
+- 流式润色仅在尚未输出可见内容、且出现连接或超时类错误、异常断流或 HTTP 408/500/502/503/504 时重试一次。鉴权、限流和响应格式错误不立即重试。
+- 供应商流需要 `finish_reason=stop` 或 `[DONE]` 正常收尾；截断或校验失败时最终结果回退为模板。以 `done` 事件为准，不把临时增量当作已校验结论。
+- 离线回归检验的是请求、降级和输出协议，不代表模型临床准确率有变化。
+
+### 病历接口约定
+
+- `/v1/expert/search` 按最新一条反馈的评分筛选，再按病历 ID 倒序取前 `limit` 条。空评分对应未评；`treatmentCount` 返回实际处置条数。
+- `/v1/save_full_record/` 的 `sessionId` 留空或 0 表示独立保存；关联会话时须有访问权。幂等键最长 64 字符，超长返回 422，不再截断。
+- 同一用户重试保存请复用 `Idempotency-Key`。新保存的请求会校验附件内容摘要，旧记录仍按原文件名和大小兼容重放。相同键提交不同内容返回 409。
 
 ## 文档索引
 
@@ -134,6 +151,16 @@ sheep-agent/
 
 后端 FastAPI + SQLAlchemy + SQLite(WAL) ｜ 前端 Vue 3 + Vite + Naive UI ｜ 图谱 CSV + 进程内存 ｜ LLM 走 OpenAI 兼容协议（可缺省）。
 完整版本与理由见 [`docs/TECH_STACK.md`](docs/TECH_STACK.md)。
+
+---
+
+## 工具规划推理模型（可选）
+
+规则引擎负责红旗、评分与约束；规划模型负责整理已有输入和选择受控工具，润色模型负责把规则结果转为结构化说明。若部署的供应商为 DeepSeek 官方 API，可只给规划阶段配置 `LLM_AGENT_MODEL=deepseek-v4-pro`、`LLM_AGENT_REASONING_EFFORT=high`，按服务预算设置 `LLM_AGENT_MAX_TOKENS=4096`、`LLM_TIMEOUT=45`。不开启时保留原来的配置；不改变任何病种规则、图谱或既有润色模型。思考模式的原文仅临时用于同轮工具协议，不写入病历和 SSE。
+
+- 离线检查评分器与 8 个虚构证据题：`python backend/scripts/eval_planner_reasoning.py`。
+- 已授权且有可用额度时，可用 `--live --take 4` 同题对照 Flash（非思考）和 V4 Pro（high）。脚本仅发送固定的虚构证据卡，实际调用可能产生费用；提供 `LLM_API_KEY` 环境变量即可，不读取病历、`.env` 或图谱。看正答与证据同时判对的条数、时延及总 token。小样本不是临床子集，不能据此声称诊断准确率；默认不发请求。
+- 模型名称和工具对话方式以 [DeepSeek API 文档](https://api-docs.deepseek.com/guides/thinking_mode/) 为准；其他兼容网关不自动套用 DeepSeek 专属字段。
 
 ---
 

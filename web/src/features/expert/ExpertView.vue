@@ -13,6 +13,7 @@
 
     <CaseDetail
       :detail="detail"
+      :loading="detailLoading"
       :fb-rating="fbRating"
       :fb-comment="fbComment"
       @chat="chatOpen = true"
@@ -34,7 +35,11 @@
       @save="save"
     />
 
-    <ExpertChatDrawer v-model:show="chatOpen" :record-id="detail?.record.id" />
+    <ExpertChatDrawer
+      :key="currentId ?? 'empty'"
+      v-model:show="chatOpen"
+      :record-id="detail?.record.id"
+    />
   </div>
 </template>
 
@@ -51,14 +56,16 @@ import { useTreatment } from './composables/useTreatment'
 const { keyword, feedbackFilter, cases, loading, currentId, load: loadList, select } = useCaseList()
 
 const {
-  detail, fbRating, fbComment,
+  detail, loading: detailLoading, fbRating, fbComment,
   load: loadDetail, reload, submitFeedback,
 } = useCaseDetail(() => loadList())
 
 const {
   prescriptions, editorOpen, saving, editing,
   openEditor, save, approve, reject, remove,
-} = useTreatment(detail, reload)
+} = useTreatment(detail, async () => {
+  await Promise.all([reload(), loadList()])
+})
 
 const chatOpen = ref(false)
 
