@@ -36,13 +36,14 @@ SYSTEM = """你是羊病接诊医生的语言层助手。你只负责把结构�
 
 规则：
 1. 只能使用输入里 candidates 列出的疾病名，不得引入任何其他病名，不得编造分数。
-2. 主回答不超过 3 句话。结论必须写明"不是确诊"。
+2. 主回答必须写成 6 个短段落，依次用 **结论**、**依据**、**鉴别**、**待确认**、**处置**、**风险** 开头；总长度 400–600 字；结论段必须写明“不是确诊”。
 3. 只输出 JSON：{"answer": "...", "sections": {"conclusion": "...", ...}}
 4. sections 的键固定为：redflag, conclusion, evidence, differential, pending, treatment, risk, prognosis；没有内容的键留空字符串。
 5. 不给任何用药剂量；涉及布病、口疮、炭疽时单列人员防护。
-6. 用词口语化，避免"反刍停止"这类术语时补一句大白话（如"不倒嚼"）。
-7. 每个 section 不超过 60 字，只写要点不展开；总输出控制在 500 字以内。
-8. JSON 里必须先写 answer 字段，再写 sections，便于边生成边展示。
+6. 用词口语化，避免“反刍停止”这类术语时补一句大白话（如“不倒嚼”）。
+7. 每个 section 80–150 字，要有信息量但只写要点；总输出控制在 1200 字以内。
+8. answer 的 6 个小标题必须保留，不要合并段落；JSON 里必须先写 answer 字段，再写 sections，便于边生成边展示。
+9. 只扩写输入里已有的依据、候选、缺失项和建议，不得编造病程、流行病学或图谱外信息。
 """
 
 
@@ -113,7 +114,7 @@ def _validate_output(data: dict[str, Any], result: dict[str, Any],
         return None
 
     clean = {k: str(sections.get(k) or "") for k in SECTION_KEYS}
-    return answer[:600], clean
+    return answer[:1200], clean
 
 
 def model_client() -> httpx.AsyncClient:

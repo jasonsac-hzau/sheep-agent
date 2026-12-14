@@ -161,6 +161,7 @@ def _state(ctx: ToolContext, args: dict) -> dict:
         "hits": [ctx.kb.disp(n) for n in sorted(ctx.hits)],
         "negated": [ctx.kb.disp(n) for n in sorted(ctx.state.get("negated") or [])],
         "unmatched": ctx.state.get("unmatched", []),
+        "excluded_diseases": ctx.state.get("excluded") or [],
         "asked": [ctx.kb.disp(n) for n in (ctx.state.get("asked") or [])],
         "pool_size": len(ctx.state.get("pool") or []),
         "groups": ctx.groups,
@@ -172,7 +173,8 @@ def _state(ctx: ToolContext, args: dict) -> dict:
 
 def _redflag(ctx: ToolContext, args: dict) -> dict:
     rf = redflags.check(text=ctx.full_text, slots=ctx.slots, hits=ctx.hits,
-                        node_names=[ctx.kb.disp(n) for n in ctx.hits])
+                        node_names=[ctx.kb.disp(n) for n in ctx.hits],
+                        excluded=set(ctx.state.get("excluded") or []))
     if rf.hit:
         ctx.redflag = {"rule_id": rf.rule_id, "disease": rf.disease, "level": rf.level,
                        "reason": rf.reason, "actions": rf.actions, "protect": rf.protect}

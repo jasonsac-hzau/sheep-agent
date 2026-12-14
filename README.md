@@ -44,7 +44,17 @@
 start.bat
 ```
 
-首次运行会自动创建虚拟环境、安装依赖、构建前端；之后直接启动。浏览器打开 <http://127.0.0.1:8000>。
+首次运行会自动创建虚拟环境、安装依赖、构建前端；之后每次启动都会重建 `web\dist` 再托管，浏览器在 `/v1/readyz` 就绪后自动打开。
+
+**端口固定 8000**：前端页面与 `/v1` 接口同源，本机 frp 只需转发 8000 一个端口。需要热更新调试时用 `start.bat --dev`（前端 5173，仅本机可访问，不走 frp）。
+
+```bat
+start.bat              一键启动（构建 dist + 后端 8000 托管，生产库 sheep.db）
+start.bat --test       切到测试库 test_sheep.db（读 backend\.env.test 覆盖项）
+start.bat --no-build   跳过构建，用现有 dist
+start.bat --check      只做环境自检
+backend\serve.bat      只起挂载服务，不构建
+```
 
 ### 首次使用
 
@@ -140,6 +150,7 @@ sheep-agent/
 | [`docs/ENGINEERING_STANDARDS.md`](docs/ENGINEERING_STANDARDS.md) | 分层规则、错误码、行数上限、评审清单、代码守卫 |
 | [`docs/REFERENCE_SOURCE.md`](docs/REFERENCE_SOURCE.md) | 参考过的开源实现摘录：SSE 解析、增量翻译、空闲超时、重试边界 |
 | [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md) | 已发现但暂不修复的问题清单（按严重度） |
+| [`docs/KG_CLINICAL_TOOLS.md`](docs/KG_CLINICAL_TOOLS.md) | 面向知识图谱的兽医临床工具建议、优先级与验收指标 |
 | [`sheep_d/docs/技术选型决策.md`](sheep_d/docs/技术选型决策.md) | 选型决策记录与实施中修掉的问题 |
 | [`sheep_d/docs/智能体接入方案.md`](sheep_d/docs/智能体接入方案.md) | 图谱如何接智能体（对齐/检索/追问/关系利用） |
 | [`sheep_d/docs/LLM智能体项目方案.md`](sheep_d/docs/LLM智能体项目方案.md) | 9 个工具、效率设计、评测口径 |

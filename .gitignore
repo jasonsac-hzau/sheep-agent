@@ -9,6 +9,7 @@ venv/
 node_modules/
 dist/
 .vite/
+/package-lock.json
 
 # ---------- 运行时数据（不入库） ----------
 backend/data/
@@ -45,3 +46,4 @@ Thumbs.db
 # ---------- 工具私有数据 ----------
 .workbuddy/
 .slidep/
+.cadt/

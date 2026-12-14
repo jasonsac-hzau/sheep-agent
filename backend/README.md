@@ -18,6 +18,23 @@ cd backend
 
 首次运行需 `pip install -r requirements.txt`。前端产物在 `web/dist`，由后端同源托管，无需单独起 vite。
 
+其它入口：
+
+```bat
+backend\serve.bat               只起后端并挂载 web\dist（缺产物直接报错，不偷偷构建）
+backend\serve.bat --port 8080   换端口（--host 同理）
+start.bat --test                切测试库 test_sheep.db（读 backend\.env.test 覆盖同名项）
+start.bat --dev                 开发模式：前端 5173 热更新 + 后端 8000，各开一个窗口
+start.bat --no-build            跳过前端构建，直接用现有 dist
+start.bat --check               只做环境自检，不构建不启动
+```
+
+> 切换数据库走 `.env.test` 的环境变量覆盖（pydantic-settings 中环境变量优先于 `.env` 文件）。两个库的 `JWT_SECRET` 不同，token 不互通，切库后必须重新登录。`.env.test` 的 `DB_URL` 是绝对路径，换目录要同步改。
+
+> 端口固定 **8000**：本机 frp 转发 8000，页面与 `/v1` 同源，外网只转发这一个端口。改 `--port` 会让 frp 断（除非同步改 frp 配置）；`--dev` 的 5173 仅本机可访问。
+
+> Windows 脚本（`*.bat`）必须按 **GBK(ANSI) + CRLF** 保存：UTF-8 内容在 936 代码页下会被 cmd 拆错行，报一堆“不是内部或外部命令”；LF 换行则会让 `goto :label` 找不到标签。
+
 ## 目录
 
 | 路径 | 作用 |

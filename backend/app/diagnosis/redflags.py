@@ -57,20 +57,82 @@ PROTECT = {
 }
 
 
+# 病名被"排除"的线索词：出现在病名前（同小句、5 字内）或病名后（8 字内）
+EXCL_BEFORE = ("排除", "除外", "不考虑", "不是", "否认", "没有", "无", "未见", "未发现")
+EXCL_AFTER = ("排除", "除外", "不考虑", "阴性")
+# 双重否定 = 仍在怀疑，绝不能当排除（"不排除口蹄疫" 必须继续报红旗）
+DOUBLE_NEG = ("不排除", "不能排除", "无法排除", "不除外", "不能除外", "难以排除", "未排除")
+CLAUSE_SEP = "，,。；;！!？?\n\r"
+# 病名别名 → 规范名（供 KB 建立病名词表）
+ALIAS = {w: d for _rid, d, words in DIRECT for w in words}
+
+
+def exclusion_span(text: str, pos: int, end: int) -> tuple[int, int] | None:
+    """返回让该病名"被排除"的线索词区间，便于调用方一并消费掉。"""
+    near = text[max(0, pos - 4):min(len(text), end + 4)]
+    if any(k in near for k in DOUBLE_NEG):
+        return None
+    clause_start = 0
+    for i in range(pos - 1, -1, -1):
+        if text[i] in CLAUSE_SEP:
+            clause_start = i + 1
+            break
+    prefix = text[clause_start:pos]
+    for cue in EXCL_BEFORE:
+        idx = prefix.rfind(cue)
+        if idx < 0:
+            continue
+        tail = prefix[idx + len(cue):]
+        # 只认紧贴病名的线索词；中间隔着顿号/逗号说明是上一个并列项在排除
+        if len(tail) <= 1 and not any(ch in tail for ch in "、，,和与及"):
+            return clause_start + idx, clause_start + idx + len(cue)
+    for cue in EXCL_AFTER:
+        idx = text.find(cue, end, end + 8)
+        if idx >= 0:
+            return idx, idx + len(cue)
+    return None
+
+
+def _excluded_at(text: str, pos: int, end: int) -> bool:
+    """判断 text[pos:end] 处的病名是否被用户明确排除。"""
+    return exclusion_span(text, pos, end) is not None
+
+
+def _conflict(excluded: set[str], disease: str) -> str:
+    """组合规则命中但用户此前说已排除时，把冲突写进理由，不静默压制。"""
+    if disease in excluded:
+        return "（你此前说明已排除该病，但当前表现与之高度吻合，请复核）"
+    return ""
+
+
 def check(text: str, slots: dict | None = None, hits: set[str] | None = None,
-          node_names: list[str] | None = None) -> RedFlag:
-    """text: 用户原话；slots: 结构化表单；hits: 对齐后的节点名。"""
+          node_names: list[str] | None = None,
+          excluded: set[str] | None = None) -> RedFlag:
+    """text: 用户原话；slots: 结构化表单；hits: 对齐后的节点名；
+    excluded: 用户已明确排除的病（跨轮累积），这些病不再报红旗。"""
     slots = slots or {}
     hits = hits or set()
+    excluded = excluded or set()
     names = " ".join(node_names or []) + " " + " ".join(sorted(hits))
     low = (text or "").lower()
 
     for rid, disease, words in DIRECT:
+        if disease in excluded:
+            continue
         for w in words:
-            if w.lower() in low:
-                return RedFlag(True, rid, disease, "critical",
-                               f"描述中出现「{w}」，属一类/二类烈性病，须立即按应急流程处置",
-                               list(THREE_NO_THREE_NOW), PROTECT.get(disease, []))
+            wl = w.lower()
+            start = 0
+            while True:
+                pos = low.find(wl, start)
+                if pos < 0:
+                    break
+                end = pos + len(wl)
+                # "排除口蹄疫" / "口蹄疫都排除" → 该处提及不算命中，继续找下一处
+                if not _excluded_at(low, pos, end):
+                    return RedFlag(True, rid, disease, "critical",
+                                   f"描述中出现「{w}」，属一类/二类烈性病，须立即按应急流程处置",
+                                   list(THREE_NO_THREE_NOW), PROTECT.get(disease, []))
+                start = end
 
     # 组合触发：群体发病 + 高热 + 死亡
     onset = int(slots.get("onset_count") or 0)
@@ -86,12 +148,13 @@ def check(text: str, slots: dict | None = None, hits: set[str] | None = None,
 
     if "流产" in names and high_fever:
         return RedFlag(True, "RF14", "布鲁氏菌病", "high",
-                       "流产 + 发热，需优先排除布病",
+                       "流产 + 发热，需优先排除布病" + _conflict(excluded, "布鲁氏菌病"),
                        list(THREE_NO_THREE_NOW), PROTECT["布鲁氏菌病"])
 
     if all(k in names for k in ("口腔", "蹄")) and "流涎" in names:
         return RedFlag(True, "RF12", "口蹄疫", "high",
-                       "口腔病变 + 蹄部病变 + 流涎，符合口蹄疫典型三联征",
+                       "口腔病变 + 蹄部病变 + 流涎，符合口蹄疫典型三联征"
+                       + _conflict(excluded, "口蹄疫"),
                        list(THREE_NO_THREE_NOW), PROTECT["口蹄疫"])
 
     return RedFlag()

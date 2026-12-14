@@ -1,35 +1,208 @@
 @echo off
-chcp 65001 >nul
-cd /d %~dp0
+setlocal
+cd /d "%~dp0"
 
+rem ============================================================
+rem  Ñò²¡Õï¶ÏÖÇÄÜÌå ¡¤ Ò»¼üÆô¶¯Ç°ºó¶Ë
+rem
+rem  start.bat              ¹¹½¨Ç°¶Ë²úÎï ¡ú ºó¶Ë 0.0.0.0:8000 Í¬Ô´ÍĞ¹Ü£¨Ä¬ÈÏ£¬frp Èë¿Ú£©
+rem  start.bat --test       ¸ÄÓÃ²âÊÔ¿â test_sheep.db£¨¶Á backend\.env.test ¸²¸ÇÏî£©
+rem  start.bat --no-build   Ìø¹ı¹¹½¨£¬Ö±½ÓÓÃÏÖÓĞ web\dist£¨Æô¶¯¸ü¿ì£©
+rem  start.bat --dev        ±¾»úµ÷ÊÔÓÃ£ººó¶Ë 8000 + Ç°¶Ë 5173£¬¸÷¿ªÒ»¸ö´°¿Ú
+rem  start.bat --check      Ö»×ö»·¾³×Ô¼ì²¢´òÓ¡¼Æ»®£¬²»¹¹½¨¡¢²»Æô¶¯
+rem
+rem  ¶Ë¿Ú¹Ì¶¨ 8000£º±¾»ú frp Ö»×ª·¢ 8000£¬Ç°¶ËÒ³ÃæÓë /v1 ½Ó¿ÚÍ¬Ô´£¬
+rem  ÍâÍøÖ»ĞèÒ»¸ö¶Ë¿Ú¡£¸Ä --port »áÈÃ frp ×ª·¢Ê§Ğ§£¨³ı·ÇÍ¬²½¸Ä frp ÅäÖÃ£©¡£
+rem
+rem  ÖØÒª£º±¾ÎÄ¼ş±ØĞëÒÔ GBK(ANSI) ±£´æ¡£Èô´æ³É UTF-8£¬cmd ÔÚ 936 ´úÂëÒ³ÏÂ
+rem        »á°ÑÖĞÎÄĞĞ²ğ´í£¬±¨Ò»¶Ñ"²»ÊÇÄÚ²¿»òÍâ²¿ÃüÁî"¡£
+rem ============================================================
+
+set "PY=%~dp0backend\.venv\Scripts\python.exe"
+set "PORT=8000"
+set "MODE=prod"
+set "BUILD=1"
+set "CHECK=0"
+set "TEST=0"
+
+:parse
+if "%~1"=="" goto :begin
+if /i "%~1"=="--dev" (
+    set "MODE=dev"
+    shift
+    goto :parse
+)
+if /i "%~1"=="--no-build" (
+    set "BUILD=0"
+    shift
+    goto :parse
+)
+if /i "%~1"=="--check" (
+    set "CHECK=1"
+    shift
+    goto :parse
+)
+if /i "%~1"=="--test" (
+    set "TEST=1"
+    shift
+    goto :parse
+)
+if /i "%~1"=="--port" (
+    if "%~2"=="" goto :usage
+    set "PORT=%~2"
+    shift
+    shift
+    goto :parse
+)
+if /i "%~1"=="/?" goto :usage
+if /i "%~1"=="-h" goto :usage
+if /i "%~1"=="--help" goto :usage
+echo [ÌáÊ¾] ºöÂÔÎ´Öª²ÎÊı£º%~1
+shift
+goto :parse
+
+:begin
+rem ²âÊÔ¿â£ºÖğĞĞ¶Á .env.test ×¢Èë»·¾³±äÁ¿£¬¸²¸Ç backend\.env ÀïµÄÍ¬ÃûÏî
+rem £¨pydantic-settings ÖĞ»·¾³±äÁ¿ÓÅÏÈ¼¶¸ßÓÚ dotenv ÎÄ¼ş£©
+if "%TEST%"=="1" (
+    for /f "usebackq eol=# tokens=1,* delims==" %%a in ("%~dp0backend\.env.test") do set "%%a=%%b"
+)
 echo ============================================
-echo   ç¾Šç—…è¯Šæ–­æ™ºèƒ½ä½“ Â· ä¸€é”®å¯åŠ¨
+echo   Ñò²¡Õï¶ÏÖÇÄÜÌå ¡¤ Ò»¼üÆô¶¯
+if "%MODE%"=="dev" echo   Ä£Ê½£º¿ª·¢£¨ºó¶Ë %PORT% + Ç°¶Ë 5173 ÈÈ¸üĞÂ£©
+if not "%MODE%"=="dev" echo   Ä£Ê½£ºµ¥¶Ë¿Ú£¨ºó¶Ë %PORT% Í¬Ô´ÍĞ¹Ü dist£©
+if "%TEST%"=="1" echo   Êı¾İÔ´£º²âÊÔ¿â test_sheep.db£¨backend\.env.test ¸²¸Ç£©
+if not "%TEST%"=="1" echo   Êı¾İÔ´£ºÉú²ú¿â sheep.db£¨backend\.env£©
+if not "%PORT%"=="8000" echo   [ÌáĞÑ] ¶Ë¿Ú²»ÊÇ 8000£¬frp ×ª·¢»áÊ§Ğ§£¨ĞèÍ¬²½¸Ä frp ÅäÖÃ£©
+echo   Ä¿Â¼£º%~dp0
 echo ============================================
 
-if not exist "backend\.venv\Scripts\python.exe" (
-  echo [1/3] é¦–æ¬¡è¿è¡Œï¼šåˆ›å»ºè™šæ‹Ÿç¯å¢ƒå¹¶å®‰è£…ä¾èµ–...
-  python -m venv backend\.venv || goto :err
-  backend\.venv\Scripts\pip.exe install -r backend\requirements.txt -q || goto :err
+echo [1/5] ¼ì²é Python ĞéÄâ»·¾³
+if not exist "%PY%" (
+    if "%CHECK%"=="1" (
+        echo        [È±Ê§] %PY%
+        echo        ĞèÏÈÖ´ĞĞ£ºpython -m venv backend\.venv
+        echo                   backend\.venv\Scripts\pip install -r backend\requirements.txt
+        goto :err
+    )
+    echo        Î´ÕÒµ½£¬ÕıÔÚ´´½¨ backend\.venv ...
+    python -m venv "%~dp0backend\.venv"
+    if errorlevel 1 goto :err
+    "%PY%" -m pip install -q -r "%~dp0backend\requirements.txt"
+    if errorlevel 1 goto :err
+)
+echo        ¾ÍĞ÷
+
+echo [2/5] ¼ì²éÇ°¶ËÒÀÀµ
+if not exist "%~dp0web\node_modules" (
+    if "%CHECK%"=="1" (
+        echo        [È±Ê§] web\node_modules
+        echo        ĞèÏÈÖ´ĞĞ£ºnpm --prefix web install
+        goto :err
+    )
+    echo        Î´°²×°£¬Ö´ĞĞ npm install£¨Ê×´Î½ÏÂı£©...
+    pushd "%~dp0web"
+    call npm install
+    if errorlevel 1 (
+        popd
+        goto :err
+    )
+    popd
+)
+echo        ¾ÍĞ÷
+
+echo [3/5] Ç°¶Ë²úÎï web\dist
+if "%MODE%"=="dev" (
+    echo        ¿ª·¢Ä£Ê½£¬½»¸ø vite ¼´Ê±±àÒë£¬Ìø¹ı¹¹½¨
+) else if "%BUILD%"=="1" (
+    if "%CHECK%"=="1" (
+        echo        ½«Ö´ĞĞ£ºnpm run build
+    ) else (
+        pushd "%~dp0web"
+        call npm run build
+        if errorlevel 1 (
+            popd
+            goto :err
+        )
+        popd
+    )
 ) else (
-  echo [1/3] è™šæ‹Ÿç¯å¢ƒå·²å°±ç»ª
+    echo        ÒÑÌø¹ı¹¹½¨£¨--no-build£©
+)
+if "%MODE%"=="dev" goto :step4
+if not exist "%~dp0web\dist\index.html" (
+    echo        [´íÎó] È±ÉÙ web\dist\index.html£¬ÇëÏÈ¹¹½¨£ºnpm --prefix web run build
+    goto :err
+)
+echo        ¾ÍĞ÷
+
+:step4
+echo [4/5] ¶Ë¿Ú %PORT% Õ¼ÓÃ¼ì²é
+netstat -ano | findstr /c:":%PORT% " | findstr /i "LISTENING" >nul 2>&1
+if errorlevel 1 goto :port_free
+echo        [Õ¼ÓÃ] ¶Ë¿Ú %PORT% ÒÑÔÚ¼àÌı£¬¶à°ëÊÇÉÏÒ»·İ·şÎñÃ»¹Ø¡£
+echo        Õ¼ÓÃ½ø³Ì£¨×îºóÒ»ÁĞÊÇ PID£©£º
+netstat -ano | findstr /c:":%PORT% " | findstr /i "LISTENING"
+echo        Òª»»³ÉĞÂ°æ±¾£¬ÏÈ½áÊøËü£ºtaskkill /PID ^<ÉÏÃæÄÇ¸öPID^> /F
+if "%CHECK%"=="0" if not "%MODE%"=="dev" start "" http://127.0.0.1:%PORT%
+goto :done
+
+:port_free
+echo        ¿ÕÏĞ
+
+echo [5/5] Æô¶¯·şÎñ
+if "%CHECK%"=="1" (
+    echo        ½«Æô¶¯£ºuvicorn app.main:app --host 0.0.0.0 --port %PORT%
+    echo        ×Ô¼ìÍê³É£¬Î´Æô¶¯ÈÎºÎ½ø³Ì¡£
+    goto :done
 )
 
-if not exist "web\dist\index.html" (
-  echo [2/3] é¦–æ¬¡è¿è¡Œï¼šæ„å»ºå‰ç«¯...
-  pushd web
-  call npm install || goto :err
-  call npm run build || goto :err
-  popd
-) else (
-  echo [2/3] å‰ç«¯äº§ç‰©å·²å°±ç»ª
+if "%MODE%"=="dev" (
+    echo        ºó¶Ë´°¿Ú£ºhttp://127.0.0.1:%PORT%
+    start "Ñò²¡Õï¶Ï ¡¤ ºó¶Ë %PORT%" /D "%~dp0backend" cmd /k .venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port %PORT% --reload
+    echo        Ç°¶Ë´°¿Ú£ºhttp://127.0.0.1:5173
+    echo        ×¢Òâ£º5173 ½ö±¾»ú¿É·ÃÎÊ£¬frp ²»×ª·¢£»ÍâÍøÈÔ×ß 8000 ÄÇ¸öºó¶Ë¡£
+    start "Ñò²¡Õï¶Ï ¡¤ Ç°¶Ë 5173" /D "%~dp0web" cmd /k npm run dev
+    start "wait-ready" /min "%PY%" "%~dp0backend\scripts\wait_ready.py" --open http://127.0.0.1:5173 http://127.0.0.1:%PORT%/v1/readyz http://127.0.0.1:5173/
+    echo        Á½¸ö´°¿ÚÒÑ´ò¿ª£¬¹Ø±Õ´°¿Ú¼´Í£Ö¹¶ÔÓ¦·şÎñ¡£
+    goto :done
 )
 
-echo [3/3] å¯åŠ¨æœåŠ¡ï¼š http://127.0.0.1:8000
-start "" http://127.0.0.1:8000
-backend\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --host 0.0.0.0 --port 8000
-goto :eof
+echo        Í¬Ô´µØÖ·£ºhttp://127.0.0.1:%PORT%
+echo        frp Èë¿Ú£º×ª·¢ %PORT% ¼´¿É£¬Ò³ÃæÓë /v1 Í¬Ô´£¬ÎŞĞèÔÙ×ª·¢±ğµÄ¶Ë¿Ú
+echo        ¾ÍĞ÷ºó×Ô¶¯´ò¿ªä¯ÀÀÆ÷£¬Ctrl+C Í£Ö¹·şÎñ
+if defined NO_OPEN (
+    start "wait-ready" /min "%PY%" "%~dp0backend\scripts\wait_ready.py" http://127.0.0.1:%PORT%/v1/readyz
+) else (
+    start "wait-ready" /min "%PY%" "%~dp0backend\scripts\wait_ready.py" --open http://127.0.0.1:%PORT% http://127.0.0.1:%PORT%/v1/readyz
+)
+"%PY%" -m uvicorn app.main:app --app-dir "%~dp0backend" --host 0.0.0.0 --port %PORT%
+set "CODE=%ERRORLEVEL%"
+if not "%CODE%"=="0" (
+    echo.
+    echo [ÍË³ö] ºó¶Ë·µ»ØÂë %CODE%£¬Çë²é¿´ÉÏÃæµÄÈÕÖ¾¡£
+    goto :err
+)
+goto :done
+
+:done
+echo ============================================
+echo   Íê³É
+echo ============================================
+exit /b 0
 
 :err
 echo.
-echo å¯åŠ¨å¤±è´¥ï¼Œè¯·æ£€æŸ¥ä¸Šé¢çš„é”™è¯¯ä¿¡æ¯ã€‚
+echo Æô¶¯Ê§°Ü£ºÇë°´ÉÏÃæµÄÌáÊ¾´¦Àí¡£
+echo ³£¼ûÔ­Òò£ºÎ´°²×° Python 3.11+ / Node.js 20+£»¶Ë¿Ú±»Õ¼ÓÃ£»ÒÀÀµ°²×°Ê§°Ü¡£
 pause
+exit /b 1
+
+:usage
+echo ÓÃ·¨£ºstart.bat [--test] [--dev] [--no-build] [--check] [--port N]
+echo   --test       ¸ÄÓÃ²âÊÔ¿â test_sheep.db£¨¶Á backend\.env.test£©
+echo   --dev        ¿ª·¢Ä£Ê½£ººó¶Ë + Ç°¶Ë 5173 ÈÈ¸üĞÂ£¬¸÷¿ªÒ»¸ö´°¿Ú
+echo   --no-build   Ìø¹ıÇ°¶Ë¹¹½¨£¬Ö±½ÓÊ¹ÓÃÏÖÓĞ web\dist
+echo   --check      Ö»×ö»·¾³×Ô¼ì²¢´òÓ¡¼Æ»®£¬²»¹¹½¨¡¢²»Æô¶¯
+echo   --port N     ÁÙÊ±»»¶Ë¿Ú£¬½ö±¾»úµ÷ÊÔ£»frp ¹Ì¶¨ 8000£¬¸ÄÁËÍâÍø»á¶Ï
+exit /b 0

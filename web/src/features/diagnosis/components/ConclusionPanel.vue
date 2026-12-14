@@ -67,34 +67,33 @@
           <div class="direction">{{ impression.direction }}</div>
         </div>
 
-        <!-- 候选：环形置信度 -->
+        <!-- 候选：横向置信度 -->
         <div v-if="topList.length" class="block">
           <div class="block-label">候选疾病（{{ topList.length }}）</div>
           <div class="cands">
             <div v-for="(c, i) in topList" :key="c.disease_id" class="cand" :class="{ lead: i === 0 }">
-              <svg class="ring" viewBox="0 0 40 40" aria-hidden="true">
-                <circle class="ring-bg" cx="20" cy="20" r="16" />
-                <circle
-                  class="ring-fg"
-                  cx="20"
-                  cy="20"
-                  r="16"
-                  pathLength="100"
-                  :stroke-dasharray="`${pct(c)} 100`"
-                  :stroke="gradeColor(c.grade)"
-                />
-              </svg>
-
-              <div class="cand-main">
-                <div class="cand-top">
+              <div class="cand-info">
+                <div class="cand-title">
                   <span class="name">{{ c.disease_name }}</span>
-                </div>
-                <div class="cand-meta">
-                  <span class="th">置信度</span>
                   <n-tag :type="gradeTag(c.grade)" size="tiny" round :bordered="false">
                     {{ gradeText(c.grade) }}
                   </n-tag>
                 </div>
+              </div>
+              <div class="cand-meter">
+                <div
+                  class="cand-bar"
+                  role="progressbar"
+                  aria-valuemin="0"
+                  aria-valuemax="100"
+                  :aria-valuenow="confidence(c)"
+                >
+                  <span
+                    class="cand-bar-fill"
+                    :style="{ width: `${barWidth(c)}%`, background: gradeColor(c.grade) }"
+                  />
+                </div>
+                <span class="cand-pct tabular">{{ confidence(c) }}%</span>
               </div>
             </div>
           </div>
@@ -176,10 +175,19 @@ const stageTag = computed(() => (stage.value === 2 ? 'success' : stage.value ===
 const topList = computed(() => props.impression?.top ?? [])
 const hasSections = computed(() => Object.values(props.sections).some(Boolean))
 
-/** 分数相对阈值（或满分 60）的百分比，用于进度条 */
-function pct(c: Candidate) {
-  const base = c.threshold || 60
-  return Math.max(4, Math.min(100, Math.round((c.score / base) * 100)))
+/** 按当前候选分数总和归一化，百分比之和约 100% */
+const totalScore = computed(() =>
+  topList.value.reduce((sum, c) => sum + Math.max(0, c.score), 0),
+)
+
+function confidence(c: Candidate) {
+  if (totalScore.value <= 0) return 0
+  return Math.round((Math.max(0, c.score) / totalScore.value) * 100)
+}
+
+/** 0% 也保留一点可见宽度 */
+function barWidth(c: Candidate) {
+  return Math.max(3, confidence(c))
 }
 
 function gradeColor(grade?: string) {
@@ -348,7 +356,7 @@ const gradeTag = (g?: string) =>
   border-left: 3px solid var(--brand-500);
 }
 
-/* 候选：环形分数 */
+/* 候选：左病名 / 右进度条 */
 .cands {
   display: flex;
   flex-direction: column;
@@ -356,7 +364,6 @@ const gradeTag = (g?: string) =>
 }
 
 .cand {
-  position: relative;
   display: flex;
   align-items: center;
   gap: var(--space-3);
@@ -364,7 +371,8 @@ const gradeTag = (g?: string) =>
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--surface);
-  transition: all var(--dur) var(--ease-out);
+  transition: border-color var(--dur) var(--ease-out),
+    box-shadow var(--dur) var(--ease-out), transform var(--dur) var(--ease-out);
 }
 
 .cand:hover {
@@ -378,43 +386,22 @@ const gradeTag = (g?: string) =>
   background: var(--brand-50);
 }
 
-.ring {
-  width: 40px;
-  height: 40px;
-  flex: 0 0 40px;
-  transform: rotate(-90deg);
-}
-
-.ring-bg {
-  fill: none;
-  stroke: var(--border);
-  stroke-width: 4;
-}
-
-.ring-fg {
-  fill: none;
-  stroke-width: 4;
-  stroke-linecap: round;
-  transition: stroke-dasharray var(--dur-slow) var(--ease-out);
-}
-
-.cand-main {
-  flex: 1;
+.cand-info {
+  flex: 0 0 42%;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
 }
 
-.cand-top {
+.cand-title {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  font-size: var(--text-sm);
+  gap: 6px;
+  min-width: 0;
 }
 
 .name {
   flex: 1;
+  min-width: 0;
+  font-size: calc(var(--text-base) + 1px);
   font-weight: 600;
   color: var(--text);
   overflow: hidden;
@@ -422,15 +409,46 @@ const gradeTag = (g?: string) =>
   white-space: nowrap;
 }
 
-.cand-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+.cand.lead .name {
+  font-size: calc(var(--text-base) + 2px);
+  color: var(--brand-700);
 }
 
-.th {
+.cand-meter {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cand-bar {
+  flex: 1;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--surface-sunken);
+  overflow: hidden;
+}
+
+.cand-bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  opacity: 0.82;
+  transform-origin: left center;
+  animation: bar-grow 0.5s var(--ease-out) both;
+}
+
+.cand-pct {
+  flex: 0 0 36px;
+  text-align: right;
   font-size: var(--text-xs);
-  color: var(--text-faint);
+  color: var(--text-muted);
+}
+
+@keyframes bar-grow {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
 }
 
 /* chips */

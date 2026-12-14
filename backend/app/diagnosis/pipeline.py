@@ -34,7 +34,8 @@ UNSURE_WORDS = {"不确定", "不知道", "好像有", "可能", "说不好", "�
 
 def new_state() -> dict[str, Any]:
     return {"hits": [], "negated": [], "soft": [], "pool": [], "turn": 0,
-            "asked": [], "texts": [], "unmatched": [], "last_question": None}
+            "asked": [], "texts": [], "unmatched": [], "last_question": None,
+            "excluded": [], "diseases": []}
 
 
 def slot_hits(slots: dict[str, Any]) -> set[str]:
@@ -78,6 +79,19 @@ def _merge(state: dict[str, Any], hits: set[str], negated: set[str]) -> None:
     state["negated"] = sorted(neg | negated)
     cur = set(state["hits"]) | hits
     state["hits"] = sorted(cur - (neg | negated))
+
+
+def _merge_excluded(state: dict[str, Any], align) -> None:
+    """病名排除以本轮说法为准（"再次声明口蹄疫排除"要能接上前一轮）。"""
+    ex = set(state.get("excluded") or [])
+    for m in align.diseases:
+        if m["excluded"]:
+            ex.add(m["name"])
+        else:
+            ex.discard(m["name"])
+    state["excluded"] = sorted(ex)
+    if align.diseases:
+        state["diseases"] = align.diseases
 
 
 def _enough(ranked: list[dict[str, Any]], hits: set[str], pool: list[str]) -> bool:
@@ -162,7 +176,7 @@ def _redflag_result(rf, hits: set[str], state: dict, trace: list, add) -> dict[s
         "ranked": [], "pool": [], "direction": "", "threshold": THRESHOLD,
         "advice": rf.actions[:3], "question": None,
         "hits": sorted(hits), "negated": state["negated"], "unmatched": state["unmatched"],
-        "forced": True,
+        "excluded": state.get("excluded") or [], "forced": True,
     }
     add("finalize", "红旗优先，不走打分", rf.disease)
     return _finish(result, state, trace)
@@ -202,10 +216,12 @@ def run_rules(kb: KB, text: str, slots: dict[str, Any], state: dict[str, Any] | 
 
     align = kb.align(text)
     _merge(state, align.hits, align.negated)
+    _merge_excluded(state, align)
     if state["turn"] == 1:
         _merge(state, slot_hits(slots), set())
-    add("parse_case", "抽取表现、否定与数值",
-        f"命中 {len(align.hits)} 项，否定 {len(align.negated)} 项，残片 {len(align.unmatched)} 条",
+    add("parse_case", "抽取表现、否定、病名排除与数值",
+        f"命中 {len(align.hits)} 项，否定 {len(align.negated)} 项，"
+        f"排除病 {len(align.excluded)} 个，残片 {len(align.unmatched)} 条",
         source="text" if not answered else "answer")
     state["unmatched"] = sorted(set(state["unmatched"]) | set(align.unmatched))[:10]
 
@@ -214,7 +230,8 @@ def run_rules(kb: KB, text: str, slots: dict[str, Any], state: dict[str, Any] | 
 
     # 2) 红旗（先于一切）
     rf = redflags.check(text=full_text, slots=slots, hits=hits,
-                        node_names=[kb.disp(h) for h in hits])
+                        node_names=[kb.disp(h) for h in hits],
+                        excluded=set(state["excluded"]))
     add("check_red_flags", "烈性病确定性规则，命中即终止诊断",
         f"命中 {rf.rule_id} {rf.disease}" if rf.hit else "未命中", source="rule")
     if rf.hit:
@@ -239,6 +256,9 @@ def run_rules(kb: KB, text: str, slots: dict[str, Any], state: dict[str, Any] | 
 
     # 4) 计分
     ranked = grade_candidates(kb.rank(pool, hits, topn=5)) if pool else []
+    if state["excluded"]:                # 用户明确排除的病不再进候选
+        ex = set(state["excluded"])
+        ranked = [r for r in ranked if r["disease"] not in ex]
     add("score", "池内四类单元累加（边/或/且/组合）",
         f"{len(ranked)} 个候选，首位 {ranked[0]['disease']} {ranked[0]['score']:g} 分" if ranked
         else "池内无命中", source="graph")
@@ -259,6 +279,7 @@ def run_rules(kb: KB, text: str, slots: dict[str, Any], state: dict[str, Any] | 
         "hits": sorted(hits),
         "negated": state["negated"],
         "unmatched": state["unmatched"],
+        "excluded": state["excluded"],
         "forced": forced,
         "complexity": cx,
     }

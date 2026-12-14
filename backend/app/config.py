@@ -43,7 +43,7 @@ class Settings(BaseSettings):
     llm_agent_max_steps: int = 20
     # 规划推理的留存方式：full=原文 / summary=首行 / off=不保存
     llm_trace_reasoning: str = "full"
-    llm_max_tokens: int = 1600
+    llm_max_tokens: int = 2400
 
     # 服务
     app_env: str = "dev"                 # dev / test / prod

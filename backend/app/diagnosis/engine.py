@@ -21,6 +21,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import redflags
+
 # 粒度为 2 的字符才能进入匹配词表（与参考实现一致）
 MIN_FORM_LEN = 2
 
@@ -52,6 +54,9 @@ class AlignResult:
     matches: list[Match] = field(default_factory=list)
     unmatched: list[str] = field(default_factory=list)
     measures: list[dict[str, Any]] = field(default_factory=list)
+    # 病名提及与"排除/不考虑"意图（症状层之外的第二类拆解结果）
+    diseases: list[dict[str, Any]] = field(default_factory=list)
+    excluded: set[str] = field(default_factory=set)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -59,6 +64,8 @@ class AlignResult:
             "negated": sorted(self.negated),
             "unmatched": self.unmatched,
             "measures": self.measures,
+            "diseases": self.diseases,
+            "excluded": sorted(self.excluded),
             "matches": [
                 {"form": m.form, "ids": m.node_ids, "negated": m.negated} for m in self.matches
             ],
@@ -76,6 +83,12 @@ CLAUSE_SEP = "，,。；;！!？?\n\r"
 STOPWORDS = {"羊", "只", "一只", "几只", "最近", "今天", "昨天", "现在", "已经", "感觉",
              "有点", "好像", "一直", "然后", "而且", "还有", "但是", "因为", "所以",
              "请问", "怎么办", "什么", "怎么", "如何", "情况", "症状"}
+# 纯连接/元话语字：这类字组成的残片没有症状语义（如"再次声明""都排除"），不进残片列表
+META_CHARS = set("排除已经再次声明重申强调明确都均全部不考虑除外否认真没有无意也就是说只仅"
+                 "因为所以但是而且并和与及的了着过在于为是对不")
+# 并列排除的继承边界：间隔里出现这些词，说明语义已转向"仍然怀疑"
+PROP_STOP = ("。", "；", "！", "？", ";", "!", "?", "疑似", "怀疑", "考虑", "可能",
+             "阳性", "确诊", "不排除", "不能排除", "但是", "不过", "然而")
 
 # 体温分档（羊正常 38.5–39.5℃）
 TEMP_BANDS = [
@@ -102,6 +115,7 @@ class KB:
         self.kou: dict[str, list[tuple[str, float, str]]] = collections.defaultdict(list)
         self.syn: set[frozenset] = set()
         self.forms: dict[str, set[str]] = collections.defaultdict(set)
+        self.disease_forms: dict[str, str] = {}
         self.part_hints: dict[str, set[str]] = collections.defaultdict(set)
         # 派生索引（运行时只读）
         self.disease_groups: dict[str, list[str]] = collections.defaultdict(list)
@@ -142,6 +156,8 @@ class KB:
                 self.grp_dis[r["组名"]].append(r["疾病名"])
             if r["组名"] not in self.disease_groups[r["疾病名"]]:
                 self.disease_groups[r["疾病名"]].append(r["组名"])
+
+        self._build_disease_forms()
 
         by_phrase: dict[str, list[str]] = collections.defaultdict(list)
         for r in read_csv(self._path("01_入口_主诉.csv")):
@@ -206,6 +222,19 @@ class KB:
                          float(e["权值"] or 0))
                     )
 
+    def _build_disease_forms(self) -> None:
+        """病名词表：图谱病名 + 烈性病规范名/别名 → 规范名（长词优先匹配）。"""
+        for d in self.disease_groups:
+            canon = d
+            for rf_name in redflags.ALIAS.values():
+                if rf_name != d and len(rf_name) >= 2 and rf_name in d:
+                    canon = rf_name
+                    break
+            self.disease_forms[d] = canon
+        for alias, canon in redflags.ALIAS.items():
+            self.disease_forms.setdefault(alias, canon)
+        self.disease_forms_by_len = sorted(self.disease_forms, key=len, reverse=True)
+
     # ---------------- 对齐 ----------------
     def align(self, text: str) -> AlignResult:
         """最长匹配 + 部位消歧 + 否定识别 + 未识别残片。"""
@@ -244,6 +273,52 @@ class KB:
                 (res.negated if neg else res.hits).update(ids)
                 start = end
 
+        # 病名提及与"排除/不考虑"意图：症状层之外的第二类拆解，避免整句落入残片
+        mentions: list[dict[str, Any]] = []
+        for form in self.disease_forms_by_len:
+            start = 0
+            while True:
+                pos = text.find(form, start)
+                if pos < 0:
+                    break
+                end = pos + len(form)
+                if any(mask[pos:end]):
+                    start = pos + 1
+                    continue
+                for i in range(pos, end):
+                    mask[i] = True
+                mentions.append({"start": pos, "end": end, "form": form,
+                                 "name": self.disease_forms[form]})
+                start = end
+        mentions.sort(key=lambda m: m["start"])
+        for m in mentions:
+            m["cue"] = redflags.exclusion_span(text, m["start"], m["end"])
+        # "排除 A、B" 与 "A、B 都排除"：线索词只贴着最近的病名，并列项双向继承
+        def _suspect(m: dict[str, Any]) -> bool:
+            tail = text[m["end"]:m["end"] + 6]
+            return any(k in tail for k in ("疑似", "怀疑", "考虑", "可能", "阳性", "确诊"))
+
+        def _linked(a: dict[str, Any], b: dict[str, Any]) -> bool:
+            gap = text[a["end"]:b["start"]]
+            return len(gap) <= 12 and not any(k in gap for k in PROP_STOP)
+
+        pairs = list(zip(mentions, mentions[1:]))
+        for a, b in pairs:                       # 前向：排除 A、B
+            if a["cue"] and not b["cue"] and not _suspect(b) and _linked(a, b):
+                b["cue"] = (-1, -1)
+        for a, b in reversed(pairs):             # 后向：A、B 都排除
+            if b["cue"] and not a["cue"] and not _suspect(a) and _linked(a, b):
+                a["cue"] = (-1, -1)
+        for m in mentions:
+            if m["cue"]:
+                s, e = m["cue"]
+                if s >= 0:
+                    for i in range(s, e):
+                        mask[i] = True
+                res.excluded.add(m["name"])
+            res.diseases.append({"name": m["name"], "mention": m["form"],
+                                 "excluded": bool(m["cue"])})
+
         res.unmatched = self._unmatched(text, mask)
         res.measures = self._measures(text)
         # 数值型指标换算成节点（体温 41.2 → 发热）
@@ -275,6 +350,10 @@ class KB:
     @staticmethod
     def _unmatched(text: str, mask: list[bool]) -> list[str]:
         """收集没被词表覆盖的片段，供追问与补别名。"""
+        # 括号内的补充说明（"（15分，中等把握）"）不是症状语义，整体跳过
+        for m in re.finditer(r"[（(][^）)]{0,40}[）)]", text):
+            for i in range(m.start(), m.end()):
+                mask[i] = True
         out, buf = [], []
         for i, ch in enumerate(text):
             if mask[i] or ch in CLAUSE_SEP or ch.isspace():
@@ -288,7 +367,7 @@ class KB:
         cleaned = []
         for seg in out:
             seg = re.sub(r"[0-9.%℃°]+", "", seg).strip()
-            if len(seg) >= 2 and seg not in STOPWORDS:
+            if len(seg) >= 2 and seg not in STOPWORDS and not set(seg) <= META_CHARS:
                 cleaned.append(seg)
         # 去重保序，最多 5 条
         seen, uniq = set(), []
